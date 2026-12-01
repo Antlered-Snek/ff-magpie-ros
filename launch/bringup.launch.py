@@ -1,7 +1,13 @@
 """Launch the package nodes with shared ROS parameters."""
 
+from scripts.launch_helpers import launch_maixcam_ssh
+
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import (
+    DeclareLaunchArgument,
+    IncludeLaunchDescription,
+    OpaqueFunction,
+)
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 
@@ -41,6 +47,8 @@ def generate_launch_description() -> LaunchDescription:
             default_value=slam_params_file,
             description='Path to the slam_toolbox parameter file.',
         ),
+        # Start the configured MaixCAM application over SSH.
+        OpaqueFunction(function=launch_maixcam_ssh),
         # Nodes
         Node(
             package='ff_magpie_ros',

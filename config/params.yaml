@@ -1,5 +1,8 @@
 ethernet_reader:
   ros__parameters:
+    hostname: 'root'
+    password: 'sipeed' # Default MaixCAM Password for Root. No safety precaution taken because Maix daemon is unsecure anyway
+    ssh_package_name: '/maixapp/apps/ff_magpie_cam'
     listen_host: 0.0.0.0
     listen_port: 9000
     command_port: 9001

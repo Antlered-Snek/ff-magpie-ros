@@ -189,6 +189,9 @@ class EthernetReader(Node):
 		self.declare_parameter('listen_port', 9000)
 		self.declare_parameter('command_port', 9001)
 		self.declare_parameter('target_ip', '')
+		self.declare_parameter('hostname', '')
+		self.declare_parameter('password', '')
+		self.declare_parameter('ssh_package_name', '')
 
 		# Declaring Dataset Storage Parameters
 		self.declare_parameter('output_dir', '')
