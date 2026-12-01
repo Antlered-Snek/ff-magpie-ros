@@ -430,11 +430,12 @@ class DataPreplanner(Node):
 	def _load_new_records(
 		self,
 		existing_records: list[DetectionRecord],
+		tracked_files: list[Path],
 	) -> list[DetectionRecord]:
 		represented_ids = {record.id for record in existing_records}
 		new_records: list[DetectionRecord] = []
 
-		for tracked_file in self._tracked_files():
+		for tracked_file in tracked_files:
 			file_records = read_detection_csv(tracked_file)
 			pending_records: list[DetectionRecord] = []
 			for record in file_records:
@@ -497,7 +498,8 @@ class DataPreplanner(Node):
 
 		latest_filtered = self._latest_filtered_file()
 		filtered_records = (read_detection_csv(latest_filtered) if latest_filtered else [])
-		new_records = self._load_new_records(filtered_records)
+		tracked_files = self._tracked_files()
+		new_records = self._load_new_records(filtered_records, tracked_files)
 		if new_records:
 			frames = {
 				record.frame_id
@@ -509,7 +511,19 @@ class DataPreplanner(Node):
 			filtered_path = self._save_filtered_snapshot(filtered_records)
 			self.get_logger().info(f'[Finished 1/4]: Added {len(new_records)} filtered sites to {filtered_path}')
 		elif not filtered_records:
-			self.get_logger().warning(f'No tracked CSV data found in {self.tracked_dir} and no filtered sites exist.')
+			if tracked_files:
+				self.get_logger().warning(
+					f'Found {len(tracked_files)} tracked CSV file(s), but '
+					f'loaded no detections from them. Check that they contain '
+					f'rows with the expected columns: '
+					f'{", ".join(TRACKED_DETECTION_CSV_FIELDS)}'
+				)
+			else:
+				pattern = f'{self.tracked_file_prefix}_*.csv'
+				self.get_logger().warning(
+					f'No tracked CSV files matching '
+					f'{self.tracked_dir / pattern}; no filtered sites exist.'
+				)
 			return
 		else:
 			self.get_logger().info('[Finished 1/4]: No new records to deduplicate')

@@ -189,6 +189,7 @@ def test_process_command_merges_new_csvs_and_publishes_once(
         ),
     )
 
+    assert not filtered_dir.exists()
     DataPreplanner.process_datasets(cast(DataPreplanner, node))
 
     filtered_files = list(filtered_dir.glob('filtered_detections_run_*.csv'))
