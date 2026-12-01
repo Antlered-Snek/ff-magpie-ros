@@ -350,6 +350,7 @@ class DataPreplanner(Node):
 		self.declare_parameter('tracked_file_prefix', 'tracked_detections_run')
 		self.declare_parameter('filtered_dir', '')
 		self.declare_parameter('filtered_file_prefix', 'filtered_detections_run')
+		self.declare_parameter('histogram_dir', '')
 		self.declare_parameter('histogram_file_prefix', 'detection_prize_histogram')
 
 		# Declaring ROS COmmunication Parameters
@@ -358,8 +359,7 @@ class DataPreplanner(Node):
 
 		# TODO: Get the topics out to a string
 		
-		# Getting Historgram Parameters as properties
-		self.histogram_file_prefix = str(self.get_parameter('histogram_file_prefix').value)
+		# Getting Histogram Parameters as properties
 		self.tolerance_m = float(self.get_parameter('tolerance_m').value)
 		self.histogram_resolution_m = float(self.get_parameter('histogram_resolution_m').value)
 		self.gaussian_sigma_m = float(self.get_parameter('gaussian_sigma_m').value)
@@ -370,6 +370,8 @@ class DataPreplanner(Node):
 		self.tracked_file_prefix = str(self.get_parameter('tracked_file_prefix').value)
 		self.filtered_dir = Path(str(self.get_parameter('filtered_dir').value)).expanduser()
 		self.filtered_file_prefix = str(self.get_parameter('filtered_file_prefix').value)
+		self.histogram_dir = str(self.get_parameter('histogram_dir').value)
+		self.histogram_file_prefix = str(self.get_parameter('histogram_file_prefix').value)
 
 		# Getting ROS Communication Parameters as strings
 		histogram_topic	:str = str(self.get_parameter('histogram_topic').value)
@@ -539,7 +541,7 @@ class DataPreplanner(Node):
 		
 		# Saving and Publishing Histogram
 		timestamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S_%fZ')
-		histogram_path = self.filtered_dir / f'{self.histogram_file_prefix}_{timestamp}.npz'
+		histogram_path = self.histogram_dir / f'{self.histogram_file_prefix}_{timestamp}.npz'
 		save_prize_histogram(grid, histogram_path)
 		self._publish_histogram(grid)
 		self.get_logger().info(f'[Finished 3/4]: Published prize grid ({grid.width}x{grid.height}), and saved {histogram_path}')

@@ -174,6 +174,14 @@ def save_tracked_detections(
 				'observation_count': max(1, detection._observation_count),
 			})
 
+	with csv_path.open(newline='', encoding='utf-8') as csv_file:
+		written_rows = sum(1 for _ in csv.DictReader(csv_file))
+	if written_rows != len(dataset):
+		raise csv.Error(
+			f'CSV verification failed for {csv_path}: expected '
+			f'{len(dataset)} detection rows, found {written_rows}'
+		)
+
 	return csv_path
 
 
@@ -224,6 +232,17 @@ class EthernetReader(Node):
 		self.robot_pose: Optional[tuple[float, float, float]] = None
 		self.robot_pose_frame: Optional[str] = None
 
+		# Storange Properties
+		self.telemetry_packets_received = 0
+		self.telemetry_packets_processed = 0
+		self.detections_received = 0
+		self.detections_stored = 0
+		self.detections_skipped_without_pose = 0
+		self.detections_rejected_invalid = 0
+		self.detections_rejected_frame_mismatch = 0
+		self.invalid_detection_packets = 0
+		self.empty_detection_packets = 0
+
 		# ROS Communication
 		self.telemetry_publisher = self.create_publisher(String, camera_data_topic, 10)
 		self.command_subscription = self.create_subscription(String, camera_command_topic, self.command_callback, 10)
@@ -263,8 +282,18 @@ class EthernetReader(Node):
 
 	def receive_telemetry(self) -> None:
 		"""Receive UDP packets until the node shuts down."""
-		with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as receive_socket:
+		receive_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+		try:
 			receive_socket.bind((self.listen_host, self.listen_port))
+		except OSError as error:
+			receive_socket.close()
+			self.get_logger().error(
+				f'Cannot listen for telemetry on '
+				f'{self.listen_host}:{self.listen_port}: {error}'
+			)
+			return
+
+		with receive_socket:
 			receive_socket.settimeout(0.5)
 
 			# While still active
@@ -276,6 +305,8 @@ class EthernetReader(Node):
 				except socket.timeout:
 					continue
 				except OSError as error:
+					if self.stop_event.is_set():
+						break
 					self.get_logger().error(f'Receive error: {error}')
 					continue
 
@@ -299,6 +330,7 @@ class EthernetReader(Node):
 				# Storing the previous JSON Payload in a memory-safe manner
 				with self.payload_lock:
 					self.pending_payloads.append((payload, address[0], address[1]))
+					self.telemetry_packets_received += 1
 
 	def pose_callback(self, message: PoseWithCovarianceStamped) -> None:
 		"""Keep the latest SLAM pose and its fixed reference frame."""
@@ -311,19 +343,28 @@ class EthernetReader(Node):
 		)
 		self.robot_pose_frame = message.header.frame_id
 
-	def store_telemetry(self, payload: dict[str, Any]) -> None:
+	def store_telemetry(self, payload: dict[str, Any]) -> int:
 		"""Project detections into the SLAM frame and update per-ID aggregates."""
 		
 		# Make sure Pose is actually populated
 		if self.robot_pose is None or not self.robot_pose_frame:
 			self.get_logger().warning('Cannot store detections before receiving a framed /slam_toolbox/pose')
-			return
+			return 0
+
+		detections = payload.get('detections', [])
+		if not isinstance(detections, list):
+			self.get_logger().warning(
+				'Skipping telemetry packet: detections must be a list'
+			)
+			return 0
 
 		# For every detection in payload
-		for detection in payload.get('detections', []):
+		stored_count = 0
+		for detection in detections:
 
 			# Make sure detection is a dictionary
 			if not isinstance(detection, dict):
+				self.detections_rejected_invalid += 1
 				self.get_logger().warning('Skipping telemetry detection that is not an object')
 				continue
 
@@ -342,6 +383,7 @@ class EthernetReader(Node):
 				if (distance < 0 or confidence < 0):
 					raise ValueError('distance and confidence must be non-negative')
 			except (KeyError, TypeError, ValueError) as error:
+				self.detections_rejected_invalid += 1
 				self.get_logger().warning(f'Skipping invalid telemetry detection: {error}')
 				continue
 
@@ -364,12 +406,15 @@ class EthernetReader(Node):
 				self.dataset[detection_id] = stored
 			else:
 				if stored.frame_id != self.robot_pose_frame:
+					self.detections_rejected_frame_mismatch += 1
 					self.get_logger().warning(
 						f'Skipping detection ID {detection_id}: pose frame changed '
 						f'from {stored.frame_id} to {self.robot_pose_frame}'
 					)
 					continue
 				stored.last_seen = datetime.now(timezone.utc)
+
+			stored_count += 1
 
 			# Averaging Confidence
 			stored._observation_count += 1
@@ -388,8 +433,10 @@ class EthernetReader(Node):
 				stored.x = (stored.x * (stored._observation_count - 1) + x) / stored._observation_count
 				stored.y = (stored.y * (stored._observation_count - 1) + y) / stored._observation_count
 
+		return stored_count
 
-	def process_pending_telemetry(self) -> None:
+
+	def process_pending_telemetry(self, publish: bool = True) -> None:
 		"""Publish received packets from the ROS executor thread."""
 		with self.payload_lock:
 			pending = self.pending_payloads
@@ -397,11 +444,39 @@ class EthernetReader(Node):
 
 		# For every payload in pending_payloads
 		for payload, sender_ip, sender_port in pending:
-			self.store_telemetry(payload)
-			message = String()
-			message.data = json.dumps(payload, separators=(',', ':'))
-			self.telemetry_publisher.publish(message)
-			self.get_logger().info(f'[{sender_ip}:{sender_port}] {format_telemetry(payload)}')
+			self.telemetry_packets_processed += 1
+			detections = payload.get('detections', [])
+			if not isinstance(detections, list):
+				self.invalid_detection_packets += 1
+				self.get_logger().warning(
+					f'[{sender_ip}:{sender_port}] Invalid telemetry: '
+					'detections must be a list'
+				)
+				continue
+
+			if not detections:
+				self.empty_detection_packets += 1
+			self.detections_received += len(detections)
+			if detections and (
+				self.robot_pose is None or not self.robot_pose_frame
+			):
+				self.detections_skipped_without_pose += len(detections)
+				self.get_logger().warning(
+					f'Skipping {len(detections)} detections from '
+					f'[{sender_ip}:{sender_port}]: waiting for a framed '
+					'/slam_toolbox/pose.'
+				)
+			elif detections:
+				self.detections_stored += self.store_telemetry(payload)
+
+			if publish:
+				message = String()
+				message.data = json.dumps(payload, separators=(',', ':'))
+				self.telemetry_publisher.publish(message)
+				self.get_logger().info(
+					f'[{sender_ip}:{sender_port}] '
+					f'{format_telemetry(payload)}'
+				)
 
 
 	def command_callback(self, message: String) -> None:
@@ -451,6 +526,12 @@ class EthernetReader(Node):
 		"""Stop the UDP receiver and close the command socket."""
 		self.stop_event.set()
 		self.command_socket.close()
+		self.receive_thread.join(timeout=1.0)
+		if self.receive_thread.is_alive():
+			self.get_logger().error(
+				'Telemetry receiver did not stop; final pending packets '
+				'may not be saved.'
+			)
 
 
 def main(args: Optional[list[str]] = None) -> None:
@@ -465,8 +546,48 @@ def main(args: Optional[list[str]] = None) -> None:
 			node.close()
 		finally:
 			try:
-				csv_path = save_tracked_detections(node.dataset, node.csv_output_dir, node.csv_file_prefix)
-				node.get_logger().info(f'Saved tracked detections to {csv_path}')
+				node.process_pending_telemetry(publish=False)
+				if node.dataset:
+					node.get_logger().info(
+						f'Saving {len(node.dataset)} tracked detection IDs '
+						f'from {node.detections_stored} observations '
+						f'({node.telemetry_packets_received} valid telemetry '
+						'packets received).'
+					)
+				else:
+					node.get_logger().warning(
+						'The tracking dataset is empty, so the CSV will have '
+						'only its header. '
+						f'Valid telemetry packets received: '
+						f'{node.telemetry_packets_received}; packets '
+						f'processed: {node.telemetry_packets_processed}; '
+						f'detections received: {node.detections_received}; '
+						f'accepted for tracking: {node.detections_stored}; '
+						f'skipped without /slam_toolbox/pose: '
+						f'{node.detections_skipped_without_pose}; invalid '
+						f'detections: {node.detections_rejected_invalid}; '
+						f'frame mismatches: '
+						f'{node.detections_rejected_frame_mismatch}; malformed '
+						f'detection packets: {node.invalid_detection_packets}; '
+						f'packets with no detections: '
+						f'{node.empty_detection_packets}. See preceding '
+						'warnings for per-detection validation details.'
+					)
+				try:
+					csv_path = save_tracked_detections(
+						node.dataset,
+						node.csv_output_dir,
+						node.csv_file_prefix,
+					)
+				except (OSError, ValueError, csv.Error) as error:
+					node.get_logger().error(
+						f'Failed to write tracked detections CSV: {error}'
+					)
+					raise
+				node.get_logger().info(
+					f'Saved {len(node.dataset)} tracked detection IDs to '
+					f'{csv_path}'
+				)
 			finally:
 				node.destroy_node()
 				if rclpy.ok():

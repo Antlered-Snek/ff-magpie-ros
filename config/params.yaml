@@ -23,9 +23,10 @@ data_preplanner:
     tracked_dir: "~/.ros/ff_magpie/dataset_tracked"
     tracked_file_prefix: "tracked_detections_run"
     filtered_dir: "~/.ros/ff_magpie/dataset_filtered"
-    tolerance_m: 0.02
     filtered_file_prefix: "filtered_detections_run"
+    histogram_dir: "~/.ros/ff_magpie/dataset_histogram"
     histogram_file_prefix: "detection_prize_histogram"
+    tolerance_m: 0.02
     histogram_resolution_m: 0.10
     gaussian_sigma_m: 0.10
     max_histogram_cells: 4000000
