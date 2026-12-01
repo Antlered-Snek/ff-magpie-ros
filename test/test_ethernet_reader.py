@@ -14,6 +14,7 @@
 
 import csv
 from datetime import datetime, timezone
+import json
 import math
 from pathlib import Path
 import threading
@@ -108,6 +109,8 @@ def test_process_pending_telemetry_counts_detections_without_pose() -> None:
     reader.detections_stored = 0
     reader.detections_skipped_without_pose = 0
     reader.empty_detection_packets = 0
+    reader._last_warn_time = {}
+    reader._log_periodic_summary = lambda: None
     setattr(
         reader,
         'get_logger',
@@ -133,6 +136,50 @@ def test_process_pending_telemetry_counts_detections_without_pose() -> None:
     assert reader.detections_skipped_without_pose == 1
     assert any('waiting for a framed /slam_toolbox/pose' in msg
                for msg in warnings)
+
+
+def test_process_pending_telemetry_publishes_processed_debug_detections() -> None:
+    debug_messages: list[String] = []
+    reader = EthernetReader.__new__(EthernetReader)
+    reader.pending_payloads = [(
+        {
+            'detections': [{
+                'id': 42,
+                'distance_m': 2.0,
+                'angle_x_deg': 0.0,
+                'angle_y_deg': 0.0,
+                'confidence': 0.8,
+            }],
+        },
+        'camera',
+        9000,
+    )]
+    reader.payload_lock = threading.Lock()
+    reader.robot_pose = (1.0, 2.0, 0.0)
+    reader.robot_pose_frame = 'map'
+    reader.dataset = {}
+    reader.telemetry_packets_received = 1
+    reader.telemetry_packets_processed = 0
+    reader.detections_received = 0
+    reader.detections_stored = 0
+    reader.detections_skipped_without_pose = 0
+    reader.empty_detection_packets = 0
+    reader._last_warn_time = {}
+    reader._log_periodic_summary = lambda: None
+    reader.telemetry_publisher = SimpleNamespace(publish=lambda message: None)
+    reader.debug_detections_publisher = SimpleNamespace(
+        publish=debug_messages.append,
+    )
+
+    EthernetReader.process_pending_telemetry(
+        cast(EthernetReader, reader),
+    )
+
+    assert len(debug_messages) == 1
+    published = json.loads(debug_messages[0].data)
+    assert published['detections'][0]['frame_id'] == 'map'
+    assert published['detections'][0]['x'] == pytest.approx(3.0)
+    assert published['detections'][0]['y'] == pytest.approx(2.0)
 
 
 def test_main_flushes_pending_telemetry_before_saving(
@@ -169,10 +216,16 @@ def test_main_flushes_pending_telemetry_before_saving(
     reader.detections_stored = 0
     reader.detections_skipped_without_pose = 0
     reader.empty_detection_packets = 0
+    reader._log_periodic_summary = lambda: None
     setattr(reader, 'get_logger', lambda: logger)
     setattr(
         reader,
         'telemetry_publisher',
+        SimpleNamespace(publish=lambda message: None),
+    )
+    setattr(
+        reader,
+        'debug_detections_publisher',
         SimpleNamespace(publish=lambda message: None),
     )
     setattr(reader, 'close', lambda: events.append('close'))

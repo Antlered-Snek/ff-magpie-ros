@@ -1,7 +1,5 @@
 """Launch the package nodes with shared ROS parameters."""
 
-from scripts.launch_helpers import launch_maixcam_ssh
-
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
@@ -13,6 +11,8 @@ from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
+
+from scripts.launch_helpers import launch_maixcam_ssh
 
 
 def generate_launch_description() -> LaunchDescription:
@@ -34,6 +34,13 @@ def generate_launch_description() -> LaunchDescription:
     ])
 
     # LaunchDescription lists the actions ROS runs for this launch.
+    ethernet_reader_node = Node(
+        package='ff_magpie_ros',
+        executable='ethernet_reader',
+        name='ethernet_reader',
+        output='screen',
+        parameters=[LaunchConfiguration('params_file')],
+    )
     return LaunchDescription([
         # Allow a different parameter YAML to be selected, e.g.
         # params_file:=/path/to/params.yaml on the ros2 launch command.
@@ -48,15 +55,12 @@ def generate_launch_description() -> LaunchDescription:
             description='Path to the slam_toolbox parameter file.',
         ),
         # Start the configured MaixCAM application over SSH.
-        OpaqueFunction(function=launch_maixcam_ssh),
-        # Nodes
-        Node(
-            package='ff_magpie_ros',
-            executable='ethernet_reader',
-            name='ethernet_reader',
-            output='screen',
-            parameters=[LaunchConfiguration('params_file')],
+        OpaqueFunction(
+            function=launch_maixcam_ssh,
+            args=[ethernet_reader_node],
         ),
+        # Nodes
+        ethernet_reader_node,
         Node(
             package='ff_magpie_ros',
             executable='ld06_dtof_lidar_parser',

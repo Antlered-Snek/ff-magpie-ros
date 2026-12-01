@@ -370,7 +370,7 @@ class DataPreplanner(Node):
 		self.tracked_file_prefix = str(self.get_parameter('tracked_file_prefix').value)
 		self.filtered_dir = Path(str(self.get_parameter('filtered_dir').value)).expanduser()
 		self.filtered_file_prefix = str(self.get_parameter('filtered_file_prefix').value)
-		self.histogram_dir = str(self.get_parameter('histogram_dir').value)
+		self.histogram_dir = Path(str(self.get_parameter('histogram_dir').value)).expanduser()
 		self.histogram_file_prefix = str(self.get_parameter('histogram_file_prefix').value)
 
 		# Getting ROS Communication Parameters as strings

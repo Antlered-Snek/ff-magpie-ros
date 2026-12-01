@@ -7,6 +7,7 @@ import json
 import math
 import socket
 import threading
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -207,6 +208,7 @@ class EthernetReader(Node):
 
 		# Declaring ROS COmmunication Parameters
 		self.declare_parameter('camera_data_topic', '')
+		self.declare_parameter('camera_debug_topic', '')
 		self.declare_parameter('camera_command_topic', '')
 		
 		# Getting Network Parameters as properties
@@ -221,6 +223,7 @@ class EthernetReader(Node):
 
 		# Getting ROS COmmunication Parameters as strings
 		camera_data_topic 	 :str = str(self.get_parameter('camera_data_topic').get_parameter_value().string_value)
+		camera_debug_topic	 :str = str(self.get_parameter('camera_debug_topic').get_parameter_value().string_value)
 		camera_command_topic :str = str(self.get_parameter('camera_command_topic').get_parameter_value().string_value)
 
 		# Other properties
@@ -245,6 +248,7 @@ class EthernetReader(Node):
 
 		# ROS Communication
 		self.telemetry_publisher = self.create_publisher(String, camera_data_topic, 10)
+		self.debug_detections_publisher = self.create_publisher(String, camera_debug_topic, 10)
 		self.command_subscription = self.create_subscription(String, camera_command_topic, self.command_callback, 10)
 		self.pose_subscription = self.create_subscription(PoseWithCovarianceStamped, '/slam_toolbox/pose', self.pose_callback, 10,)
 		self.publish_timer = self.create_timer(0.02, self.process_pending_telemetry)
@@ -257,6 +261,12 @@ class EthernetReader(Node):
 			daemon=True,
 		)
 		self.receive_thread.start()
+
+		# Clean Logging
+		self._last_warn_time: dict[str, float] = {}
+		self._last_summary_time: float = time.monotonic()
+		self._summary_interval_sec: float = 3.0
+		self._last_logged_dataset_size: int = 0
 
 		# Debug Display
 		self.get_logger().info(f'Listening for telemetry on UDP {self.listen_host}:{self.listen_port}')
@@ -384,7 +394,10 @@ class EthernetReader(Node):
 					raise ValueError('distance and confidence must be non-negative')
 			except (KeyError, TypeError, ValueError) as error:
 				self.detections_rejected_invalid += 1
-				self.get_logger().warning(f'Skipping invalid telemetry detection: {error}')
+				self._warn_throttled(
+					f'invalid_detection',
+					f'Skipping invalid telemetry detection: {error}',
+				)
 				continue
 
 			# Transform from base_link into the pose's fixed map/odom reference frame.
@@ -405,11 +418,13 @@ class EthernetReader(Node):
 				)
 				self.dataset[detection_id] = stored
 			else:
+				# If position is no-longer relative to the same fixed-point
 				if stored.frame_id != self.robot_pose_frame:
 					self.detections_rejected_frame_mismatch += 1
-					self.get_logger().warning(
+					self._warn_throttled(
+						'frame_mismatch',
 						f'Skipping detection ID {detection_id}: pose frame changed '
-						f'from {stored.frame_id} to {self.robot_pose_frame}'
+						f'from {stored.frame_id} to {self.robot_pose_frame}',
 					)
 					continue
 				stored.last_seen = datetime.now(timezone.utc)
@@ -454,17 +469,19 @@ class EthernetReader(Node):
 				)
 				continue
 
-			if not detections:
-				self.empty_detection_packets += 1
+			# If no detections
+			if not detections: self.empty_detection_packets += 1
 			self.detections_received += len(detections)
-			if detections and (
-				self.robot_pose is None or not self.robot_pose_frame
-			):
+
+			# If no pose updates from /slam_toolbox/pose
+			no_pose_received: bool = (self.robot_pose is None or not self.robot_pose_frame)
+			if detections and no_pose_received:
 				self.detections_skipped_without_pose += len(detections)
-				self.get_logger().warning(
+				self._warn_throttled(
+					'no_pose',
 					f'Skipping {len(detections)} detections from '
 					f'[{sender_ip}:{sender_port}]: waiting for a framed '
-					'/slam_toolbox/pose.'
+					'/slam_toolbox/pose.',
 				)
 			elif detections:
 				self.detections_stored += self.store_telemetry(payload)
@@ -473,10 +490,23 @@ class EthernetReader(Node):
 				message = String()
 				message.data = json.dumps(payload, separators=(',', ':'))
 				self.telemetry_publisher.publish(message)
-				self.get_logger().info(
-					f'[{sender_ip}:{sender_port}] '
-					f'{format_telemetry(payload)}'
-				)
+
+				# Debug Message published to /camera/debug_detections
+				detections = payload.get('detections', [])
+				if isinstance(detections, list) and detections:
+					entries = []
+					for det in detections:
+						if isinstance(det, dict):
+							det_id = det.get('id', '?')
+							dist = det.get('distance_m', '?')
+							entries.append(f"ID {det_id}: {dist}m")
+
+					if entries:
+						debug_message = String()
+						debug_message.data = f"seq={payload.get('sequence', '?')} | " + ", ".join(entries)
+						self.debug_detections_publisher.publish(debug_message)
+
+			self._log_periodic_summary()
 
 
 	def command_callback(self, message: String) -> None:
@@ -506,13 +536,19 @@ class EthernetReader(Node):
 		
 		# Log warning and safely return if no camera ip address
 		if self.camera_address is None:
-			self.get_logger().warning('Set a target first with: target <camera-ip>')
+			self._warn_throttled(
+				'no_target',
+				'Set a target first with: target <camera-ip>',
+			)
 			return
 
 		# Turn Line into proper UDP Payload
 		payload = parse_command(line)
 		if payload is None:
-			self.get_logger().warning( 'Unknown or invalid command. Usage: height <meters>, angle <degrees>, or calibration <on|off|start>')
+			self._warn_throttled(
+				'bad_command',
+				'Unknown or invalid command. Usage: height <meters>, angle <degrees>, or calibration <on|off|start>',
+			)
 			return
 
 		# Send commands to MaixCAM2 through UDP
@@ -523,15 +559,46 @@ class EthernetReader(Node):
 			self.get_logger().error(f'Send error: {error}')
 
 	def close(self) -> None:
-		"""Stop the UDP receiver and close the command socket."""
+		"""Stop the UDP receiver and close sockets cleanly."""
 		self.stop_event.set()
-		self.command_socket.close()
 		self.receive_thread.join(timeout=1.0)
 		if self.receive_thread.is_alive():
 			self.get_logger().error(
 				'Telemetry receiver did not stop; final pending packets '
 				'may not be saved.'
 			)
+		try:
+			self.command_socket.close()
+		except OSError:
+			pass
+
+	# Functions for clean Logging
+	def _warn_throttled(self, key: str, msg: str, interval_sec: float = 3.0) -> None:
+		now = time.monotonic()
+		if now - self._last_warn_time.get(key, 0.0) >= interval_sec:
+			self._last_warn_time[key] = now
+			self.get_logger().warning(msg)
+
+	def _log_periodic_summary(self, force: bool = False) -> None:
+		now = time.monotonic()
+		if not force and (now - self._last_summary_time) < self._summary_interval_sec:
+			return
+		self._last_summary_time = now
+
+		new_ids = len(self.dataset) - self._last_logged_dataset_size
+		self._last_logged_dataset_size = len(self.dataset)
+		capture_tag = f'{GREEN}[CAPTURED +{new_ids} IDs]{RESET}' if new_ids > 0 else f'{YELLOW}[NO NEW IDS]{RESET}'
+
+		self.get_logger().info(
+			f'{capture_tag} '
+			f'pkts={self.telemetry_packets_processed}/{self.telemetry_packets_received} '
+			f'det_in={self.detections_received} '
+			f'stored={self.detections_stored} '
+			f'unique_ids={len(self.dataset)} '
+			f'drops=(no_pose:{self.detections_skipped_without_pose}, '
+			f'invalid:{self.detections_rejected_invalid}, '
+			f'frame_mm:{self.detections_rejected_frame_mismatch})'
+		)
 
 
 def main(args: Optional[list[str]] = None) -> None:

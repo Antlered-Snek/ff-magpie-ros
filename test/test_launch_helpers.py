@@ -15,13 +15,17 @@
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-import yaml
+from launch.events.process import ProcessExited
+from launch_ros.actions import Node
 
+import pytest
+import scripts.launch_helpers as launch_helpers
 from scripts.launch_helpers import launch_maixcam_ssh
+import yaml
 
 
 class _LaunchConfig:
+
     def __init__(self, params_file: Path) -> None:
         self.params_file = params_file
 
@@ -45,16 +49,42 @@ def test_launch_maixcam_ssh_reads_password(
         },
     }), encoding='utf-8')
     monkeypatch.setattr(
-        'ff_magpie_ros.launch_helpers.LaunchConfiguration',
+        launch_helpers,
+        'LaunchConfiguration',
         lambda name: _LaunchConfig(params_file),
     )
     monkeypatch.setattr(
-        'ff_magpie_ros.launch_helpers.ExecuteProcess',
+        launch_helpers,
+        'ExecuteProcess',
         lambda cmd, output: SimpleNamespace(cmd=cmd),
     )
 
-    actions = launch_maixcam_ssh(object())
+    reader_action = Node(package='example', executable='example')
+    actions = launch_maixcam_ssh(object(), reader_action)
 
     command = actions[0].cmd
     assert 'camera-pass' in command
     assert 'root@10.96.240.1' in command
+    process_exit_handler = actions[1].event_handler
+    assert process_exit_handler.matches(
+        ProcessExited(
+            action=reader_action,
+            name='ethernet_reader',
+            cmd=['ethernet_reader'],
+            cwd='.',
+            env={},
+            pid=1,
+            returncode=0,
+        )
+    )
+    assert not process_exit_handler.matches(
+        ProcessExited(
+            action=Node(package='other', executable='other'),
+            name='other',
+            cmd=['other'],
+            cwd='.',
+            env={},
+            pid=2,
+            returncode=0,
+        )
+    )

@@ -10,6 +10,7 @@ ethernet_reader:
     output_dir: "~/.ros/ff_magpie/dataset_tracked"
     file_prefix: "tracked_detections_run"
     camera_data_topic: 'camera/telemetry'
+    camera_debug_topic: '/camera/debug_detections'
     camera_command_topic: 'camera/command'
 
 ld06_dtof_lidar_parser:

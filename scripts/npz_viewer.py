@@ -2,8 +2,8 @@ import numpy as np
 import plotly.graph_objects as go
 
 # 1. Load the NPZ file
-file_directory = "/home/anteleredsnek/.ros/ff_magpie/dataset_filtered/"
-file_name = "detection_prize_histogram_20261201T050535_296174Z.npz"
+file_directory = "/home/anteleredsnek/.ros/ff_magpie/dataset_histogram/"
+file_name = "detection_prize_histogram_20261201T064040_243561Z.npz"
 data = np.load(file_directory + file_name)
 
 # 2. Extract the 2D density grid and scalar metadata (.item() extracts 0D scalars)
@@ -22,7 +22,7 @@ y_coords = origin_y + np.arange(rows) * resolution
 fig = go.Figure(
     data=[
         go.Surface(
-            z=density,  # Plotly maps rows to Y and cols to X automatically
+            z=density*100,  # Plotly maps rows to Y and cols to X automatically
             x=x_coords,
             y=y_coords,
             colorscale='Viridis',
@@ -35,7 +35,7 @@ fig.update_layout(
     scene=dict(
         xaxis_title='X (m)',
         yaxis_title='Y (m)',
-        zaxis_title='Density',
+        zaxis_title='Density (%)',
         # Keep X and Y proportions accurate to real-world meters (44 vs 14)
         aspectmode='data',
     ),
