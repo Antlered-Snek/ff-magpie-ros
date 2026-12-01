@@ -3,7 +3,7 @@ import plotly.graph_objects as go
 
 # 1. Load the NPZ file
 file_directory = "/home/anteleredsnek/.ros/ff_magpie/dataset_histogram/"
-file_name = "detection_prize_histogram_20261201T064040_243561Z.npz"
+file_name = "detection_prize_histogram_20261201T070705_937661Z.npz"
 data = np.load(file_directory + file_name)
 
 # 2. Extract the 2D density grid and scalar metadata (.item() extracts 0D scalars)

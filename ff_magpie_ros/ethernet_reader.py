@@ -228,6 +228,7 @@ class EthernetReader(Node):
 
 		# Other properties
 		self.camera_address: Optional[tuple[str, int]] = ((target_ip, self.command_port) if target_ip else None)
+		self.paused: bool = False
 		self.stop_event = threading.Event()
 		self.payload_lock = threading.Lock()
 		self.pending_payloads: list[tuple[dict[str, Any], str, int]] = []
@@ -285,7 +286,9 @@ class EthernetReader(Node):
 			
 			f"{GREEN}          Special Commands:{RESET}\n" \
 			f"{GREEN}           - calibration start{RESET}\n" \
+			f"{GREEN}           - start{RESET}\n" \
 			f"{GREEN}           - quit{RESET}\n" \
+			f"{GREEN}           - stop{RESET}\n" \
 			f"{GREEN}           - exit{RESET}\n"
 		)
 
@@ -457,6 +460,10 @@ class EthernetReader(Node):
 			pending = self.pending_payloads
 			self.pending_payloads = []
 
+		# Do nothing when paused of course
+		if self.paused:
+			return
+
 		# For every payload in pending_payloads
 		for payload, sender_ip, sender_port in pending:
 			self.telemetry_packets_processed += 1
@@ -528,10 +535,29 @@ class EthernetReader(Node):
 			self.get_logger().info(f'Command target set to {value}:{self.command_port}')
 			return
 
+		# Execute command to restart and reset everything
+		if command == 'start':
+			self.dataset.clear()
+			self._last_logged_dataset_size = 0
+			self.detections_received = 0
+			self.detections_stored = 0
+			self.detections_skipped_without_pose = 0
+			self.detections_rejected_invalid = 0
+			self.detections_rejected_frame_mismatch = 0
+			self.invalid_detection_packets = 0
+			self.empty_detection_packets = 0
+			self.paused = False
+			self.get_logger().info('New run started; telemetry capture active.')
+			return
+
 		# Execute command for exiting
-		if command in ("quit", "exit"):
-			self.get_logger().info('Shutdown requested; saving tracked detections.')
-			rclpy.try_shutdown(context=self.context)
+		if command in ('stop', 'quit', 'exit'):
+			self.paused = True
+			self.get_logger().info('Telemetry paused; saving run to CSV.')
+			try:
+				self._save_current_dataset()
+			except (OSError, ValueError, csv.Error) as error:
+				self.get_logger().error(f'Failed to save run CSV: {error}')
 			return
 		
 		# Log warning and safely return if no camera ip address
@@ -559,14 +585,11 @@ class EthernetReader(Node):
 			self.get_logger().error(f'Send error: {error}')
 
 	def close(self) -> None:
-		"""Stop the UDP receiver and close sockets cleanly."""
+		"""Stop the UDP receiver and close sockets on process exit."""
 		self.stop_event.set()
 		self.receive_thread.join(timeout=1.0)
 		if self.receive_thread.is_alive():
-			self.get_logger().error(
-				'Telemetry receiver did not stop; final pending packets '
-				'may not be saved.'
-			)
+			self.get_logger().warning('Telemetry receiver thread did not exit within timeout.')
 		try:
 			self.command_socket.close()
 		except OSError:
@@ -600,6 +623,51 @@ class EthernetReader(Node):
 			f'frame_mm:{self.detections_rejected_frame_mismatch})'
 		)
 
+	def _save_current_dataset(self) -> Optional[Path]:
+		"""Save tracked detections to CSV if storage parameters are configured."""
+		if not self.csv_output_dir.strip() or not self.csv_file_prefix.strip():
+			self.get_logger().warning(
+				'Skipping CSV save: output_dir or file_prefix parameter is empty.'
+			)
+			return None
+
+		if self.dataset:
+			self.get_logger().info(
+				f'Saving {len(self.dataset)} tracked detection IDs '
+				f'from {self.detections_stored} observations '
+				f'({self.telemetry_packets_received} valid telemetry '
+				'packets received).'
+			)
+		else:
+			self.get_logger().warning(
+				'The tracking dataset is empty, so the CSV will have '
+				'only its header. '
+				f'Valid telemetry packets received: '
+				f'{self.telemetry_packets_received}; packets '
+				f'processed: {self.telemetry_packets_processed}; '
+				f'detections received: {self.detections_received}; '
+				f'accepted for tracking: {self.detections_stored}; '
+				f'skipped without /slam_toolbox/pose: '
+				f'{self.detections_skipped_without_pose}; invalid '
+				f'detections: {self.detections_rejected_invalid}; '
+				f'frame mismatches: '
+				f'{self.detections_rejected_frame_mismatch}; malformed '
+				f'detection packets: {self.invalid_detection_packets}; '
+				f'packets with no detections: '
+				f'{self.empty_detection_packets}. See preceding '
+				'warnings for per-detection validation details.'
+			)
+
+		csv_path = save_tracked_detections(
+			self.dataset,
+			self.csv_output_dir,
+			self.csv_file_prefix,
+		)
+		self.get_logger().info(
+			f'Saved {len(self.dataset)} tracked detection IDs to {csv_path}'
+		)
+		return csv_path
+
 
 def main(args: Optional[list[str]] = None) -> None:
 	rclpy.init(args=args)
@@ -609,56 +677,10 @@ def main(args: Optional[list[str]] = None) -> None:
 	except KeyboardInterrupt:
 		pass
 	finally:
-		try:
-			node.close()
-		finally:
-			try:
-				node.process_pending_telemetry(publish=False)
-				if node.dataset:
-					node.get_logger().info(
-						f'Saving {len(node.dataset)} tracked detection IDs '
-						f'from {node.detections_stored} observations '
-						f'({node.telemetry_packets_received} valid telemetry '
-						'packets received).'
-					)
-				else:
-					node.get_logger().warning(
-						'The tracking dataset is empty, so the CSV will have '
-						'only its header. '
-						f'Valid telemetry packets received: '
-						f'{node.telemetry_packets_received}; packets '
-						f'processed: {node.telemetry_packets_processed}; '
-						f'detections received: {node.detections_received}; '
-						f'accepted for tracking: {node.detections_stored}; '
-						f'skipped without /slam_toolbox/pose: '
-						f'{node.detections_skipped_without_pose}; invalid '
-						f'detections: {node.detections_rejected_invalid}; '
-						f'frame mismatches: '
-						f'{node.detections_rejected_frame_mismatch}; malformed '
-						f'detection packets: {node.invalid_detection_packets}; '
-						f'packets with no detections: '
-						f'{node.empty_detection_packets}. See preceding '
-						'warnings for per-detection validation details.'
-					)
-				try:
-					csv_path = save_tracked_detections(
-						node.dataset,
-						node.csv_output_dir,
-						node.csv_file_prefix,
-					)
-				except (OSError, ValueError, csv.Error) as error:
-					node.get_logger().error(
-						f'Failed to write tracked detections CSV: {error}'
-					)
-					raise
-				node.get_logger().info(
-					f'Saved {len(node.dataset)} tracked detection IDs to '
-					f'{csv_path}'
-				)
-			finally:
-				node.destroy_node()
-				if rclpy.ok():
-					rclpy.shutdown()
+		node.close()
+		node.destroy_node()
+		if rclpy.ok():
+			rclpy.shutdown()
 
 
 if __name__ == '__main__':
