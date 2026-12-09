@@ -18,13 +18,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
-from ff_magpie_ros.data_preplanner import (
+from ff_magpie_ros.histogram_generator import (
     build_prize_histogram,
-    DataPreplanner,
+    HistogramGenerator,
     DetectionRecord,
     merge_close_detections,
 )
-from ff_magpie_ros.ethernet_reader import TRACKED_DETECTION_CSV_FIELDS
+from ff_magpie_ros.camera import TRACKED_DETECTION_CSV_FIELDS
 
 from nav_msgs.msg import OccupancyGrid
 
@@ -164,7 +164,7 @@ def test_process_command_merges_new_csvs_and_publishes_once(
         writer.writerows(rows)
 
     published_messages: list[OccupancyGrid] = []
-    node = DataPreplanner.__new__(DataPreplanner)
+    node = HistogramGenerator.__new__(HistogramGenerator)
     node.tracked_dir = tracked_dir
     node.tracked_file_prefix = 'tracked_detections_run'
     node.filtered_dir = filtered_dir
@@ -180,9 +180,9 @@ def test_process_command_merges_new_csvs_and_publishes_once(
         SimpleNamespace(publish=published_messages.append),
     )
     logger = SimpleNamespace(info=lambda message: None)
-    monkeypatch.setattr(DataPreplanner, 'get_logger', lambda self: logger)
+    monkeypatch.setattr(HistogramGenerator, 'get_logger', lambda self: logger)
     monkeypatch.setattr(
-        DataPreplanner,
+        HistogramGenerator,
         'get_clock',
         lambda self: SimpleNamespace(
             now=lambda: SimpleNamespace(to_msg=lambda: object())
@@ -190,7 +190,7 @@ def test_process_command_merges_new_csvs_and_publishes_once(
     )
 
     assert not filtered_dir.exists()
-    DataPreplanner.process_datasets(cast(DataPreplanner, node))
+    HistogramGenerator.process_datasets(cast(HistogramGenerator, node))
 
     filtered_files = list(filtered_dir.glob('filtered_detections_run_*.csv'))
     histogram_files = list(filtered_dir.glob('prizes_*.npz'))
@@ -211,6 +211,6 @@ def test_process_command_merges_new_csvs_and_publishes_once(
         assert histogram['frame_id'].item() == 'map'
         assert np.isclose(histogram['density'].sum(), 1.0, atol=1e-6)
 
-    DataPreplanner.process_datasets(cast(DataPreplanner, node))
+    HistogramGenerator.process_datasets(cast(HistogramGenerator, node))
     assert len(list(filtered_dir.glob('filtered_detections_run_*.csv'))) == 1
     assert len(published_messages) == 2

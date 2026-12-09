@@ -1,4 +1,4 @@
-"""Launch the LD06 parser and RViz configured to display its scan."""
+"""Launch the LiDAR parser and RViz configured to display its scan."""
 
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
@@ -49,8 +49,8 @@ def generate_launch_description() -> LaunchDescription:
         # Nodes
         Node(
             package='ff_magpie_ros',
-            executable='ld06_dtof_lidar_parser',
-            name='ld06_dtof_lidar_parser',
+            executable='lidar_parser',
+            name='lidar_parser',
             output='screen',
             parameters=[LaunchConfiguration('params_file')],
         ),

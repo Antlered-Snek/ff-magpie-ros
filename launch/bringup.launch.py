@@ -34,10 +34,10 @@ def generate_launch_description() -> LaunchDescription:
     ])
 
     # LaunchDescription lists the actions ROS runs for this launch.
-    ethernet_reader_node = Node(
+    camera_node = Node(
         package='ff_magpie_ros',
-        executable='ethernet_reader',
-        name='ethernet_reader',
+        executable='camera',
+        name='camera',
         output='screen',
         parameters=[LaunchConfiguration('params_file')],
     )
@@ -57,21 +57,21 @@ def generate_launch_description() -> LaunchDescription:
         # Start the configured MaixCAM application over SSH.
         OpaqueFunction(
             function=launch_maixcam_ssh,
-            args=[ethernet_reader_node],
+            args=[camera_node],
         ),
         # Nodes
-        ethernet_reader_node,
+        camera_node,
         Node(
             package='ff_magpie_ros',
-            executable='ld06_dtof_lidar_parser',
-            name='ld06_dtof_lidar_parser',
+            executable='lidar_parser',
+            name='lidar_parser',
             output='screen',
             parameters=[LaunchConfiguration('params_file')],
         ),
         Node(
             package='ff_magpie_ros',
-            executable='data_preplanner',
-            name='data_preplanner',
+            executable='histogram_generator',
+            name='histogram_generator',
             output='screen',
             parameters=[LaunchConfiguration('params_file')],
         ),

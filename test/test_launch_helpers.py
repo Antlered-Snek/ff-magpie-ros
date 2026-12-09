@@ -39,7 +39,7 @@ def test_launch_maixcam_ssh_reads_password(
 ) -> None:
     params_file = tmp_path / 'params.yaml'
     params_file.write_text(yaml.safe_dump({
-        'ethernet_reader': {
+        'camera': {
             'ros__parameters': {
                 'hostname': 'root',
                 'password': 'camera-pass',
@@ -69,8 +69,8 @@ def test_launch_maixcam_ssh_reads_password(
     assert process_exit_handler.matches(
         ProcessExited(
             action=reader_action,
-            name='ethernet_reader',
-            cmd=['ethernet_reader'],
+            name='camera',
+            cmd=['camera'],
             cwd='.',
             env={},
             pid=1,

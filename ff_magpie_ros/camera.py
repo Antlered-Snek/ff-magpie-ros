@@ -187,11 +187,11 @@ def save_tracked_detections(
 
 
 # ROS Node
-class EthernetReader(Node):
+class Camera(Node):
 	"""Receive camera telemetry and send camera settings over UDP."""
 
 	def __init__(self) -> None:
-		super().__init__('ethernet_reader')
+		super().__init__('camera')
 
 		# Declaring Network Parameters
 		self.declare_parameter('listen_host', '0.0.0.0')
@@ -210,6 +210,7 @@ class EthernetReader(Node):
 		self.declare_parameter('camera_data_topic', '')
 		self.declare_parameter('camera_debug_topic', '')
 		self.declare_parameter('camera_command_topic', '')
+		self.declare_parameter('slam_pose_topic', '')
 		
 		# Getting Network Parameters as properties
 		self.listen_host	= str(self.get_parameter('listen_host').get_parameter_value().string_value)
@@ -225,6 +226,7 @@ class EthernetReader(Node):
 		camera_data_topic 	 :str = str(self.get_parameter('camera_data_topic').get_parameter_value().string_value)
 		camera_debug_topic	 :str = str(self.get_parameter('camera_debug_topic').get_parameter_value().string_value)
 		camera_command_topic :str = str(self.get_parameter('camera_command_topic').get_parameter_value().string_value)
+		slam_pose_topic		 :str = str(self.get_parameter('slam_pose_topic').get_parameter_value().string_value)
 
 		# Other properties
 		self.camera_address: Optional[tuple[str, int]] = ((target_ip, self.command_port) if target_ip else None)
@@ -251,7 +253,7 @@ class EthernetReader(Node):
 		self.telemetry_publisher = self.create_publisher(String, camera_data_topic, 10)
 		self.debug_detections_publisher = self.create_publisher(String, camera_debug_topic, 10)
 		self.command_subscription = self.create_subscription(String, camera_command_topic, self.command_callback, 10)
-		self.pose_subscription = self.create_subscription(PoseWithCovarianceStamped, '/slam_toolbox/pose', self.pose_callback, 10,)
+		self.pose_subscription = self.create_subscription(PoseWithCovarianceStamped, slam_pose_topic, self.pose_callback, 10,)
 		self.publish_timer = self.create_timer(0.02, self.process_pending_telemetry)
 		self.command_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
@@ -671,7 +673,7 @@ class EthernetReader(Node):
 
 def main(args: Optional[list[str]] = None) -> None:
 	rclpy.init(args=args)
-	node = EthernetReader()
+	node = Camera()
 	try:
 		rclpy.spin(node)
 	except KeyboardInterrupt:

@@ -19,10 +19,10 @@ def generate_launch_description() -> LaunchDescription:
         'config',
         'params.yaml',
     ])
-    ethernet_reader_node = Node(
+    camera_node = Node(
         package='ff_magpie_ros',
-        executable='ethernet_reader',
-        name='ethernet_reader',
+        executable='camera',
+        name='camera',
         output='screen',
         parameters=[LaunchConfiguration('params_file')],
     )
@@ -35,18 +35,18 @@ def generate_launch_description() -> LaunchDescription:
             default_value=default_params_file,
             description='Path to the ROS parameter file.',
         ),
-        # Read SSH credentials and remote script path from ethernet_reader's
+        # Read SSH credentials and remote script path from camera's
         # parameters in the selected YAML file.
         OpaqueFunction(
             function=launch_maixcam_ssh,
-            args=[ethernet_reader_node],
+            args=[camera_node],
         ),
         # Nodes
-        ethernet_reader_node,
+        camera_node,
         Node(
             package='ff_magpie_ros',
-            executable='data_preplanner',
-            name='data_preplanner',
+            executable='histogram_generator',
+            name='histogram_generator',
             output='screen',
             parameters=[LaunchConfiguration('params_file')],
         ),

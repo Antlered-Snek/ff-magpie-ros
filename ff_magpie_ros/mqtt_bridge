@@ -1,0 +1,81 @@
+
+
+#!/usr/bin/env python3
+
+import time
+import ssl
+import json
+import paho.mqtt.client as mqtt
+# from maix import camera, display, image, nn, app
+
+# import os
+# with open("/root/found_my_path.txt", "w") as f:
+#     f.write(f"Current Directory: {os.getcwd()}\n")
+#     f.write(f"File Location: {__file__}\n")
+
+# MQTT Credentials
+HIVEMQ_HOST = "7503675067f447b596abaa45d5df9c17.s1.eu.hivemq.cloud" 
+HIVEMQ_PORT = 8883
+USERNAME = "raspberrypi"
+PASSWORD = "thankyou-paksur"
+TOPIC = "detections/all"
+
+# Data
+sensor_data = {
+    "detections": 0,
+}
+
+# MQTT Setup
+client = mqtt.Client(callback_api_version=mqtt.CallbackAPIVersion.VERSION2, client_id="")
+# Configure proper TLS validation for HiveMQ Cloud
+client.tls_set(
+    cert_reqs=ssl.CERT_REQUIRED,
+    tls_version=ssl.PROTOCOL_TLS_CLIENT
+)
+client.username_pw_set(USERNAME, PASSWORD)
+
+# Connect to the HiveMQ broker
+print("Connecting to HiveMQ...")
+client.connect(HIVEMQ_HOST, HIVEMQ_PORT, keepalive=60)
+client.loop_start()
+
+# Initialize the YOLO26 detector 
+detector = nn.YOLO26(model="./fastener-models/model_9444.mud", dual_buff=True)
+
+# Sync camera frame dimensions
+# cam = camera.Camera(detector.input_width(), detector.input_height(), detector.input_format())
+# disp = display.Display()
+
+print("YOLO26 Model Loaded. Beginning Inference Loop...")
+
+# Track the last time we sent an MQTT message
+last_publish_time = time.time()
+
+# Main execution loop
+while not app.need_exit():
+    img = cam.read()
+    
+    # Run hardware accelerated inference
+    objs = detector.detect(img, conf_th=0.4, iou_th=0.45)
+    
+    # Draw boxes and metadata
+    for obj in objs:
+        img.draw_rect(obj.x, obj.y, obj.w, obj.h, image.COLOR_RED, 2)
+        img.draw_string(obj.x, obj.y - 15, detector.labels[obj.class_id], image.COLOR_RED)
+        
+    # Render final output to the built-in MaixCAM display screen smoothly
+    disp.show(img)
+
+    # Publish every half second without slowing down the camera frames
+    current_time = time.time()
+    if current_time - last_publish_time >= 0.5:
+        sensor_data["detections"] = len(objs)
+        payload = json.dumps(sensor_data)           
+        
+        # Non-blocking publish call
+        client.publish(TOPIC, payload=payload, qos=1)
+        last_publish_time = current_time
+
+# Clean connection shutdown on exit
+client.loop_stop()
+client.disconnect()

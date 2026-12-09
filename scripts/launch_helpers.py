@@ -18,7 +18,7 @@ pkg_share = Path(get_package_share_directory('ff_magpie_ros'))
 ssh_wait_path = str(pkg_share / 'scripts' / 'ssh_wait.py')
 
 
-def launch_maixcam_ssh(context: Any, ethernet_reader_action: Any) -> list[Any]:
+def launch_maixcam_ssh(context: Any, camera_action: Any) -> list[Any]:
 	"""Wait for SSH, then open a terminal for the interactive camera session."""
 	params_file = Path(
 		LaunchConfiguration('params_file').perform(context)
@@ -27,14 +27,14 @@ def launch_maixcam_ssh(context: Any, ethernet_reader_action: Any) -> list[Any]:
 		config = yaml.safe_load(config_file)
 
 	try:
-		camera_params = config['ethernet_reader']['ros__parameters']
+		camera_params = config['camera']['ros__parameters']
 		username = str(camera_params['hostname']).strip()
 		password = str(camera_params['password'])
 		host = str(camera_params['target_ip']).strip()
 		package_path = str(camera_params['ssh_package_name']).rstrip('/')
 	except (KeyError, TypeError) as error:
 		raise ValueError(
-			'params_file must define ethernet_reader.ros__parameters '
+			'params_file must define camera.ros__parameters '
 			'hostname, password, target_ip, and ssh_package_name'
 		) from error
 
@@ -65,7 +65,7 @@ def launch_maixcam_ssh(context: Any, ethernet_reader_action: Any) -> list[Any]:
 		ssh_process,
 		RegisterEventHandler(
 			OnProcessExit(
-				target_action=ethernet_reader_action,
+				target_action=camera_action,
 				on_exit=[
 					EmitEvent(
 						event=ShutdownProcess(

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-"""Publish LD06 DTOF scans received over a configurable serial connection."""
+"""Publish LiDAR scans received over a configurable serial connection."""
 
 import math
 import struct
@@ -99,19 +99,21 @@ def parse_ld06_packet(data: bytes) -> LD06Packet | None:
 
 
 # ROS Node
-class LD06DTOFLidarParser(Node):
-	"""Read LD06 DTOF data from USB or GPIO UART and publish LaserScan."""
+class LidarParser(Node):
+	"""Read LiDAR data from USB or GPIO UART and publish LaserScan."""
 
 	def __init__(self) -> None:
-		super().__init__('ld06_dtof_lidar_parser')
+		super().__init__('lidar_parser')
 		
 		# Declaring Serial Parameters
 		self.declare_parameter('serial_port', '/dev/ttyACM0')
 		self.declare_parameter('serial_baud', 230400)
+		self.declare_parameter('lidarscan_topic', '')
 		
 		# Getting Serial Parameters as properties
 		self.port = str(self.get_parameter('serial_port').value)
 		self.baud = int(self.get_parameter('serial_baud').value)
+		self.lidarscan_topic = str(self.get_parameter('lidarscan_topic').value)
 		
 		# Make sure serial parameters exist
 		if not self.port:	raise ValueError('serial_port must not be empty')
@@ -130,7 +132,7 @@ class LD06DTOFLidarParser(Node):
 		self._has_seen_wrap = False
 		
 		# ROS Communication
-		self.publisher_ = self.create_publisher(LaserScan, 'scan', 10)
+		self.publisher_ = self.create_publisher(LaserScan, self.lidarscan_topic, 10)
 		self.timer = self.create_timer(0.1, self.read_serial_loop)
 
 		# Debug Display
@@ -257,7 +259,7 @@ class LD06DTOFLidarParser(Node):
 
 def main(args: list[str] | None = None) -> None:
 	rclpy.init(args=args)
-	node = LD06DTOFLidarParser()
+	node = LidarParser()
 	try:
 		rclpy.spin(node)
 	except KeyboardInterrupt:

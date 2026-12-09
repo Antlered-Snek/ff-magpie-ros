@@ -30,9 +30,9 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            'ethernet_reader = ff_magpie_ros.ethernet_reader:main',
-            'ld06_dtof_lidar_parser = ff_magpie_ros.ld06_dtof_lidar_parser:main',
-            'data_preplanner = ff_magpie_ros.data_preplanner:main',
+            'camera = ff_magpie_ros.camera:main',
+            'lidar_parser = ff_magpie_ros.lidar_parser:main',
+            'histogram_generator = ff_magpie_ros.histogram_generator:main',
         ],
     },
 )

@@ -16,9 +16,9 @@ import struct
 from types import SimpleNamespace
 from typing import cast
 
-from ff_magpie_ros.ld06_dtof_lidar_parser import (
+from ff_magpie_ros.lidar_parser import (
     ld06_crc8,
-    LD06DTOFLidarParser,
+    LidarParser,
     parse_ld06_packet,
 )
 
@@ -89,7 +89,7 @@ def test_implausible_packet_angle_span_is_rejected() -> None:
 
 def test_read_serial_loop_keeps_partial_packet_until_complete() -> None:
     packet = build_packet()
-    reader = LD06DTOFLidarParser.__new__(LD06DTOFLidarParser)
+    reader = LidarParser.__new__(LidarParser)
     fake_serial = FakeSerial(packet[:15])
     reader.ser = cast(serial.Serial, fake_serial)
     reader._serial_buffer = bytearray()
@@ -110,7 +110,7 @@ def test_read_serial_loop_keeps_partial_packet_until_complete() -> None:
 def test_read_serial_loop_resynchronizes_after_bad_packet() -> None:
     bad_packet = bytearray(build_packet())
     bad_packet[-1] ^= 0xFF
-    reader = LD06DTOFLidarParser.__new__(LD06DTOFLidarParser)
+    reader = LidarParser.__new__(LidarParser)
     fake_serial = FakeSerial(b'\xAA\x55' + bad_packet + build_packet())
     reader.ser = cast(serial.Serial, fake_serial)
     reader._serial_buffer = bytearray()
@@ -126,7 +126,7 @@ def test_read_serial_loop_resynchronizes_after_bad_packet() -> None:
 
 def test_missing_serial_device_is_retried_without_raising(monkeypatch) -> None:
     status_messages: list[str] = []
-    reader = LD06DTOFLidarParser.__new__(LD06DTOFLidarParser)
+    reader = LidarParser.__new__(LidarParser)
     reader.port = '/dev/ttyACM0'
     reader.baud = 230400
     reader.ser = None
@@ -137,7 +137,7 @@ def test_missing_serial_device_is_retried_without_raising(monkeypatch) -> None:
     reader._last_angle_deg = None
     reader._has_seen_wrap = False
     monkeypatch.setattr(
-        LD06DTOFLidarParser,
+        LidarParser,
         'get_logger',
         lambda self: SimpleNamespace(
             warning=status_messages.append,
@@ -146,7 +146,7 @@ def test_missing_serial_device_is_retried_without_raising(monkeypatch) -> None:
     )
     clock_values = iter((10.0, 11.0, 12.0))
     monkeypatch.setattr(
-        'ff_magpie_ros.ld06_dtof_lidar_parser.time.monotonic',
+        'ff_magpie_ros.lidar_parser.time.monotonic',
         lambda: next(clock_values),
     )
     serial_attempts = []

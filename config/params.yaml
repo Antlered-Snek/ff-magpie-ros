@@ -1,4 +1,4 @@
-ethernet_reader:
+camera:
   ros__parameters:
     hostname: 'root'
     password: 'sipeed' # Default MaixCAM Password for Root. No safety precaution taken because Maix daemon is unsecure anyway
@@ -7,29 +7,43 @@ ethernet_reader:
     listen_port: 9000
     command_port: 9001
     target_ip: 10.96.240.1
-    output_dir: "~/.ros/ff_magpie/dataset_tracked"
-    file_prefix: "tracked_detections_run"
-    camera_data_topic: '/camera/telemetry'
-    camera_debug_topic: '/camera/debug_detections'
-    camera_command_topic: '/camera/command'
+    output_dir: ~/.ros/ff_magpie/dataset_tracked
+    file_prefix: tracked_detections_run
+    camera_data_topic: /camera/telemetry
+    camera_debug_topic: /camera/debug_detections
+    camera_command_topic: /camera/command
+    slam_pose_topic: /slam_toolbox/pose
 
-ld06_dtof_lidar_parser:
+lidar_parser:
   ros__parameters:
     # serial_port: /dev/ttyACM0
     serial_port: /dev/ttyUSB0
     serial_baud: 230400
+    lidarscan_topic: /scan
 
-data_preplanner:
+histogram_generator:
   ros__parameters:
-    tracked_dir: "~/.ros/ff_magpie/dataset_tracked"
-    tracked_file_prefix: "tracked_detections_run"
-    filtered_dir: "~/.ros/ff_magpie/dataset_filtered"
-    filtered_file_prefix: "filtered_detections_run"
-    histogram_dir: "~/.ros/ff_magpie/dataset_histogram"
-    histogram_file_prefix: "detection_prize_histogram"
+    tracked_dir: ~/.ros/ff_magpie/dataset_tracked
+    tracked_file_prefix: tracked_detections_run
+    filtered_dir: ~/.ros/ff_magpie/dataset_filtered
+    filtered_file_prefix: filtered_detections_run
+    histogram_dir: ~/.ros/ff_magpie/dataset_histogram
+    histogram_file_prefix: detection_prize_histogram
     tolerance_m: 0.02
     histogram_resolution_m: 0.10
     gaussian_sigma_m: 0.10
     max_histogram_cells: 4000000
-    command_topic: "/data_preplanner/command"
-    histogram_topic: "/data_preplanner/prize_grid"
+    command_topic: /histogram_generator/command
+    histogram_topic: /histogram_generator/prize_grid
+
+mqtt_bridge:
+  ros__parameters:
+    camera_data_topic: /camera/telemetry
+    slam_pose_topic: /slam_toolbox/pose
+    histogram_topic: /histogram_generator/prize_grid
+
+mission_planner:
+  ros__parameters:
+    # tolerance_m: 0.1
+    slam_pose_topic: /slam_toolbox/pose
+	

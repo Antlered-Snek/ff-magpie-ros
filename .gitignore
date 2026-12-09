@@ -32,3 +32,6 @@ Thumbs.db
 
 # Other
 .editorconfig
+
+# MQTT Credentials
+/config/mqtt_credentials.yaml

@@ -21,10 +21,10 @@ import threading
 from types import SimpleNamespace
 from typing import cast
 
-from ff_magpie_ros import ethernet_reader as ethernet_reader_module
-from ff_magpie_ros.ethernet_reader import (
+from ff_magpie_ros import camera as camera_module
+from ff_magpie_ros.camera import (
     detection_map_coordinates,
-    EthernetReader,
+    Camera,
     save_tracked_detections,
     TrackedDetections,
 )
@@ -42,7 +42,7 @@ def test_detection_map_coordinates_applies_robot_pose() -> None:
 
 
 def test_store_telemetry_aggregates_same_id_by_confidence() -> None:
-    reader = EthernetReader.__new__(EthernetReader)
+    reader = Camera.__new__(Camera)
     reader.robot_pose = (1.0, 2.0, 0.0)
     reader.robot_pose_frame = 'map'
     reader.dataset = {}
@@ -68,7 +68,7 @@ def test_store_telemetry_aggregates_same_id_by_confidence() -> None:
     ]
 
     for payload in payloads:
-        EthernetReader.store_telemetry(reader, payload)
+        Camera.store_telemetry(reader, payload)
 
     stored = reader.dataset[7]
     assert stored.x == pytest.approx(3.5)
@@ -85,7 +85,7 @@ def test_store_telemetry_aggregates_same_id_by_confidence() -> None:
 
 def test_process_pending_telemetry_counts_detections_without_pose() -> None:
     warnings: list[str] = []
-    reader = EthernetReader.__new__(EthernetReader)
+    reader = Camera.__new__(Camera)
     reader.pending_payloads = [(
         {
             'detections': [{
@@ -125,8 +125,8 @@ def test_process_pending_telemetry_counts_detections_without_pose() -> None:
         SimpleNamespace(publish=lambda message: None),
     )
 
-    EthernetReader.process_pending_telemetry(
-        cast(EthernetReader, reader),
+    Camera.process_pending_telemetry(
+        cast(Camera, reader),
         publish=False,
     )
 
@@ -140,7 +140,7 @@ def test_process_pending_telemetry_counts_detections_without_pose() -> None:
 
 def test_process_pending_telemetry_publishes_processed_debug_detections() -> None:
     debug_messages: list[String] = []
-    reader = EthernetReader.__new__(EthernetReader)
+    reader = Camera.__new__(Camera)
     reader.pending_payloads = [(
         {
             'detections': [{
@@ -171,8 +171,8 @@ def test_process_pending_telemetry_publishes_processed_debug_detections() -> Non
         publish=debug_messages.append,
     )
 
-    EthernetReader.process_pending_telemetry(
-        cast(EthernetReader, reader),
+    Camera.process_pending_telemetry(
+        cast(Camera, reader),
     )
 
     assert len(debug_messages) == 1
@@ -192,7 +192,7 @@ def test_main_flushes_pending_telemetry_before_saving(
         info=lambda message: None,
         warning=lambda message: None,
     )
-    reader = EthernetReader.__new__(EthernetReader)
+    reader = Camera.__new__(Camera)
     reader.pending_payloads = [(
         {
             'detections': [{
@@ -246,25 +246,25 @@ def test_main_flushes_pending_telemetry_before_saving(
     def interrupt_spin(_node) -> None:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(ethernet_reader_module.rclpy, 'init', lambda args: None)
+    monkeypatch.setattr(camera_module.rclpy, 'init', lambda args: None)
     monkeypatch.setattr(
-        ethernet_reader_module.rclpy,
+        camera_module.rclpy,
         'spin',
         interrupt_spin,
     )
-    monkeypatch.setattr(ethernet_reader_module.rclpy, 'ok', lambda: False)
+    monkeypatch.setattr(camera_module.rclpy, 'ok', lambda: False)
     monkeypatch.setattr(
-        ethernet_reader_module,
-        'EthernetReader',
+        camera_module,
+        'Camera',
         lambda: reader,
     )
     monkeypatch.setattr(
-        ethernet_reader_module,
+        camera_module,
         'save_tracked_detections',
         save_dataset,
     )
 
-    ethernet_reader_module.main()
+    camera_module.main()
 
     assert events.index('close') < events.index('save')
     assert events[-1] == 'destroy'
@@ -325,7 +325,7 @@ def test_save_to_csv_raises_if_written_rows_do_not_verify(
         ),
     }
     monkeypatch.setattr(
-        ethernet_reader_module.csv,
+        camera_module.csv,
         'DictReader',
         lambda csv_file: iter(()),
     )
@@ -349,12 +349,12 @@ def test_exit_command_requests_context_shutdown(
     )
     shutdown_calls: list[object] = []
     monkeypatch.setattr(
-        'ff_magpie_ros.ethernet_reader.rclpy.try_shutdown',
+        'ff_magpie_ros.camera.rclpy.try_shutdown',
         lambda context: shutdown_calls.append(context),
     )
 
-    EthernetReader.command_callback(
-        cast(EthernetReader, reader),
+    Camera.command_callback(
+        cast(Camera, reader),
         cast(String, SimpleNamespace(data=command)),
     )
 

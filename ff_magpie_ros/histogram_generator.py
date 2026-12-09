@@ -11,7 +11,7 @@ from pathlib import Path
 import tempfile
 import time
 
-from ff_magpie_ros.ethernet_reader import TRACKED_DETECTION_CSV_FIELDS
+from ff_magpie_ros.camera import TRACKED_DETECTION_CSV_FIELDS
 
 from nav_msgs.msg import OccupancyGrid
 import numpy as np
@@ -333,11 +333,11 @@ def save_prize_histogram(grid: PrizeHistogram, output_path: Path) -> None:
 
 
 # Node
-class DataPreplanner(Node):
+class HistogramGenerator(Node):
 	"""Process tracked detection CSVs only when commanded."""
 
 	def __init__(self) -> None:
-		super().__init__('data_preplanner')
+		super().__init__('histogram_generator')
 		
 		# Declaring Histogram Parameters
 		self.declare_parameter('tolerance_m', 0.02)
@@ -354,8 +354,8 @@ class DataPreplanner(Node):
 		self.declare_parameter('histogram_file_prefix', 'detection_prize_histogram')
 
 		# Declaring ROS COmmunication Parameters
-		self.declare_parameter('command_topic', '/data_preplanner/command')
-		self.declare_parameter('histogram_topic', '/data_preplanner/prize_grid')
+		self.declare_parameter('command_topic', '/histogram_generator/command')
+		self.declare_parameter('histogram_topic', '/histogram_generator/prize_grid')
 
 		# TODO: Get the topics out to a string
 		
@@ -552,7 +552,7 @@ class DataPreplanner(Node):
 
 def main(args: list[str] | None = None) -> None:
 	rclpy.init(args=args)
-	node = DataPreplanner()
+	node = HistogramGenerator()
 	try:
 		rclpy.spin(node)
 	except KeyboardInterrupt:
