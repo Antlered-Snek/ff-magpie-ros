@@ -33,6 +33,8 @@ setup(
             'camera = ff_magpie_ros.camera:main',
             'lidar_parser = ff_magpie_ros.lidar_parser:main',
             'histogram_generator = ff_magpie_ros.histogram_generator:main',
+            'mqtt_bridge = ff_magpie_ros.mqtt_bridge:main',
+            'serial_bridge = ff_magpie_ros.serial_bridge:main',
         ],
     },
 )

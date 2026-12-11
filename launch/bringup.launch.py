@@ -75,6 +75,20 @@ def generate_launch_description() -> LaunchDescription:
             output='screen',
             parameters=[LaunchConfiguration('params_file')],
         ),
+        Node(
+            package='ff_magpie_ros',
+            executable='mqtt_bridge',
+            name='mqtt_bridge',
+            output='screen',
+            parameters=[LaunchConfiguration('params_file')],
+        ),
+        Node(
+            package='ff_magpie_ros',
+            executable='serial_bridge',
+            name='serial_bridge',
+            output='screen',
+            parameters=[LaunchConfiguration('params_file')],
+        ),
         # Use slam_toolbox's lifecycle-aware async mapping launch.
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(slam_launch_file),

@@ -21,6 +21,17 @@ lidar_parser:
     serial_baud: 230400
     lidarscan_topic: /scan
 
+serial_bridge:
+  ros__parameters:
+    serial_port: /dev/ttyAMA0
+    serial_baud: 115200
+    serial_timeout: 0.1
+    serial_tx_pin: 8
+    serial_rx_pin: 10
+    cmd_vel_topic: /cmd_vel
+    grabber_topic: /grabber/grab
+    serial_write_period: 0.1
+
 histogram_generator:
   ros__parameters:
     tracked_dir: ~/.ros/ff_magpie/dataset_tracked
@@ -38,12 +49,19 @@ histogram_generator:
 
 mqtt_bridge:
   ros__parameters:
-    camera_data_topic: /camera/telemetry
-    slam_pose_topic: /slam_toolbox/pose
-    histogram_topic: /histogram_generator/prize_grid
+    credentials_file: ''
+    mqtt_client_id: ff_magpie_ros
+    mqtt_keepalive: 60
+    mqtt_qos: 1
+    ros_queue_depth: 10
+    subscriptions:
+      - std_msgs/msg/String|/camera/telemetry|/camera/telemetry
+      - std_msgs/msg/String|/camera/debug_detections|/camera/debug_detections
+      - geometry_msgs/msg/PoseWithCovarianceStamped|/slam_toolbox/pose|/slam_toolbox/pose
+      - nav_msgs/msg/OccupancyGrid|/histogram_generator/prize_grid|/histogram_generator/prize_grid
+      - sensor_msgs/msg/LaserScan|/scan|/scan
 
 mission_planner:
   ros__parameters:
     # tolerance_m: 0.1
     slam_pose_topic: /slam_toolbox/pose
-	
