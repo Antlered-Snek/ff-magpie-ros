@@ -1,10 +1,22 @@
+from pathlib import Path
+
 import numpy as np
 import plotly.graph_objects as go
+import yaml
 
 # 1. Load the NPZ file
-file_directory = "/home/anteleredsnek/.ros/ff_magpie/dataset_histogram/"
-file_name = "detection_prize_histogram_20261201T070705_937661Z.npz"
-data = np.load(file_directory + file_name)
+config_directory = Path(__file__).resolve().parents[1] / 'config'
+with (config_directory / 'mission.yaml').open(encoding='utf-8') as mission_file:
+    mission = yaml.safe_load(mission_file)
+file_directory = (
+    Path.home()
+    / '.ros'
+    / 'ff_magpie'
+    / mission['location']
+    / 'dataset_histogram'
+)
+file_name = 'detection_prize_histogram_20261201T070705_937661Z.npz'
+data = np.load(file_directory / file_name)
 
 # 2. Extract the 2D density grid and scalar metadata (.item() extracts 0D scalars)
 density = data['density']  # Shape: (14, 44) -> (rows/Y, cols/X)

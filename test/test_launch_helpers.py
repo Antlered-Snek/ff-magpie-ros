@@ -20,7 +20,11 @@ from launch_ros.actions import Node
 
 import pytest
 import scripts.launch_helpers as launch_helpers
-from scripts.launch_helpers import launch_maixcam_ssh
+from scripts.launch_helpers import (
+    launch_maixcam_ssh,
+    load_mapping_map_path,
+    load_storage_parameter_overrides,
+)
 import yaml
 
 
@@ -88,3 +92,47 @@ def test_launch_maixcam_ssh_reads_password(
             returncode=0,
         )
     )
+
+
+def test_load_storage_parameter_overrides_uses_mission_location(
+    tmp_path: Path,
+) -> None:
+    mission_file = tmp_path / 'mission.yaml'
+    mission_file.write_text('location: test_room\n', encoding='utf-8')
+
+    overrides = load_storage_parameter_overrides(mission_file)
+
+    expected_root = Path.home() / '.ros' / 'ff_magpie' / 'test_room'
+    assert overrides['camera']['ros__parameters']['output_dir'] == str(
+        expected_root / 'dataset_tracked'
+    )
+    assert overrides['histogram_generator']['ros__parameters'] == {
+        'tracked_dir': str(expected_root / 'dataset_tracked'),
+        'filtered_dir': str(expected_root / 'dataset_filtered'),
+        'histogram_dir': str(expected_root / 'dataset_histogram'),
+    }
+
+
+def test_load_mapping_map_path_uses_mission_location(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mission_file = tmp_path / 'mission.yaml'
+    mission_file.write_text('location: test_room\n', encoding='utf-8')
+    monkeypatch.setattr(Path, 'home', lambda: tmp_path)
+
+    assert load_mapping_map_path(mission_file) == (
+        tmp_path / '.ros' / 'ff_magpie' / 'test_room' / 'map' / 'map'
+    )
+
+
+@pytest.mark.parametrize('location', ['../outside', '/tmp', ''])
+def test_load_storage_parameter_overrides_rejects_invalid_location(
+    tmp_path: Path,
+    location: str,
+) -> None:
+    mission_file = tmp_path / 'mission.yaml'
+    mission_file.write_text(f'location: {location!r}\n', encoding='utf-8')
+
+    with pytest.raises(ValueError, match='single directory name'):
+        load_storage_parameter_overrides(mission_file)

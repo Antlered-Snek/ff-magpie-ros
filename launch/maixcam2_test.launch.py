@@ -1,15 +1,44 @@
 """Launch MaixCAM 2 nodes with shared ROS parameters."""
 
-from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
-from launch.actions import OpaqueFunction
+from pathlib import Path
 
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
-from scripts.launch_helpers import launch_maixcam_ssh
+from scripts.launch_helpers import (
+    launch_maixcam_ssh,
+    load_storage_parameter_overrides,
+)
+
+
+def launch_nodes(context):
+    params_file = LaunchConfiguration('params_file').perform(context)
+    mission_file = LaunchConfiguration('mission_file').perform(context)
+    storage_overrides = load_storage_parameter_overrides(
+        Path(mission_file)
+    )
+    camera_node = Node(
+        package='ff_magpie_ros',
+        executable='camera',
+        name='camera',
+        output='screen',
+        parameters=[params_file, storage_overrides['camera']],
+    )
+    return [
+        *launch_maixcam_ssh(context, camera_node),
+        camera_node,
+        Node(
+            package='ff_magpie_ros',
+            executable='histogram_generator',
+            name='histogram_generator',
+            output='screen',
+            parameters=[params_file, storage_overrides['histogram_generator']],
+        ),
+    ]
 
 
 def generate_launch_description() -> LaunchDescription:
@@ -19,13 +48,6 @@ def generate_launch_description() -> LaunchDescription:
         'config',
         'params.yaml',
     ])
-    camera_node = Node(
-        package='ff_magpie_ros',
-        executable='camera',
-        name='camera',
-        output='screen',
-        parameters=[LaunchConfiguration('params_file')],
-    )
     # LaunchDescription lists the actions ROS runs for this launch.
     return LaunchDescription([
         # Allow a different parameter YAML to be selected, e.g.
@@ -35,19 +57,14 @@ def generate_launch_description() -> LaunchDescription:
             default_value=default_params_file,
             description='Path to the ROS parameter file.',
         ),
-        # Read SSH credentials and remote script path from camera's
-        # parameters in the selected YAML file.
-        OpaqueFunction(
-            function=launch_maixcam_ssh,
-            args=[camera_node],
+        DeclareLaunchArgument(
+            'mission_file',
+            default_value=PathJoinSubstitution([
+                FindPackageShare('ff_magpie_ros'),
+                'config',
+                'mission.yaml',
+            ]),
+            description='Path to the mission configuration file.',
         ),
-        # Nodes
-        camera_node,
-        Node(
-            package='ff_magpie_ros',
-            executable='histogram_generator',
-            name='histogram_generator',
-            output='screen',
-            parameters=[LaunchConfiguration('params_file')],
-        ),
+        OpaqueFunction(function=launch_nodes),
     ])
