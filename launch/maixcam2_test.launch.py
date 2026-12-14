@@ -24,7 +24,7 @@ def launch_nodes(context):
     camera_node = Node(
         package='ff_magpie_ros',
         executable='camera',
-        name='camera',
+        name='vision_bridge',
         output='screen',
         parameters=[params_file, storage_overrides['camera']],
     )

@@ -1,4 +1,4 @@
-camera:
+vision_bridge:
   ros__parameters:
     hostname: 'root'
     password: 'sipeed' # Default MaixCAM Password for Root. No safety precaution taken because Maix daemon is unsecure anyway

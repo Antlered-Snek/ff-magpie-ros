@@ -31,9 +31,7 @@ def format_outgoing_message(
 	return f'{linear},{angular},{1 if grabber else 0}\n'
 
 
-def parse_incoming_message(
-	line: bytes | str,
-) -> tuple[float, float, bool, float, float, float]:
+def parse_incoming_message(line: bytes | str) -> tuple[float, float, bool, float, float, float]:
 	"""Parse telemetry received from the Raspberry Pi."""
 	if isinstance(line, bytes):
 		line = line.decode('ascii')
@@ -155,6 +153,11 @@ class SerialBridge(Node):
 		)
 		return True
 
+	def _print_serial_to_console(self, message: tuple[float, float, bool, float, float, float]) -> None:
+		"""Debug function that prints incoming serial data to terminal"""
+		self.get_logger().log(f"Linear Velocity: {message[0]}   |   Angular Velocity: {message[1]}   |   Battery Cells: {message[3]} | {message[4]}")
+		
+
 	def _serial_loop(self) -> None:
 		if self.ser is None and not self._connect_serial():
 			return
@@ -173,6 +176,7 @@ class SerialBridge(Node):
 					break
 				try:
 					message_from_serial = parse_incoming_message(line)
+					self._print_serial_to_console(message_from_serial)
 					self._publish_telemetry(message_from_serial)
 				except (UnicodeDecodeError, ValueError) as error:
 					self.get_logger().warning(

@@ -23,13 +23,11 @@ from scripts.launch_helpers import (
 def launch_nodes(context):
     params_file = LaunchConfiguration('params_file').perform(context)
     mission_file = LaunchConfiguration('mission_file').perform(context)
-    storage_overrides = load_storage_parameter_overrides(
-        Path(mission_file)
-    )
+    storage_overrides = load_storage_parameter_overrides(Path(mission_file))
     camera_node = Node(
         package='ff_magpie_ros',
         executable='camera',
-        name='camera',
+        name='vision_bridge',
         output='screen',
         parameters=[params_file, storage_overrides['camera']],
     )
@@ -77,7 +75,7 @@ def generate_launch_description() -> LaunchDescription:
     slam_params_file = PathJoinSubstitution([
         FindPackageShare('ff_magpie_ros'),
         'config',
-        'slam_toolbox.yaml',
+        'slam_mapping.yaml',
     ])
     slam_launch_file = PathJoinSubstitution([
         FindPackageShare('slam_toolbox'),

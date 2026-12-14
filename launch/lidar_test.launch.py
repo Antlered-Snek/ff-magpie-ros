@@ -19,7 +19,7 @@ def generate_launch_description() -> LaunchDescription:
     slam_params_file = PathJoinSubstitution([
         FindPackageShare('ff_magpie_ros'),
         'config',
-        'slam_toolbox.yaml',
+        'slam_mapping.yaml',
     ])
     slam_launch_file = PathJoinSubstitution([
         FindPackageShare('slam_toolbox'),

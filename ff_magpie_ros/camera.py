@@ -191,7 +191,7 @@ class Camera(Node):
 	"""Receive camera telemetry and send camera settings over UDP."""
 
 	def __init__(self) -> None:
-		super().__init__('camera')
+		super().__init__('vision_bridge')
 
 		# Declaring Network Parameters
 		self.declare_parameter('listen_host', '0.0.0.0')

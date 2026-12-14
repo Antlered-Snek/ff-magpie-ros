@@ -55,18 +55,11 @@ def launch_mapping_nodes(context):
             executable='ekf_node',
             name='ekf_filter_node',
             output='screen',
-            parameters=[PathJoinSubstitution([
-                FindPackageShare('ff_magpie_ros'),
-                'config',
-                'ekf.yaml',
-            ])],
+            parameters=[PathJoinSubstitution([FindPackageShare('ff_magpie_ros'), 'config', 'ekf.yaml'])],
         ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(PathJoinSubstitution([
-                FindPackageShare('slam_toolbox'),
-                'launch',
-                'online_async_launch.py',
-            ])),
+                FindPackageShare('slam_toolbox'), 'launch', 'online_async_launch.py'])),
             launch_arguments={
                 'slam_params_file': LaunchConfiguration('slam_params_file'),
                 'use_sim_time': 'false',
@@ -117,9 +110,9 @@ def generate_launch_description() -> LaunchDescription:
             default_value=PathJoinSubstitution([
                 package_share,
                 'config',
-                'slam_toolbox.yaml',
+                'slam_mapping.yaml',
             ]),
-            description='Path to the slam_toolbox parameter file.',
+            description='Path to the slam_toolbox parameter file for mapping.',
         ),
         OpaqueFunction(function=launch_mapping_nodes),
     ])
