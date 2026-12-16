@@ -33,7 +33,7 @@ def get_maixcam_test_arguments() -> list:
 def get_maixcam_test_nodes(context, launch_state: dict[str, Node]) -> list:
 	"""Create the MaixCAM camera and histogram nodes."""
 	params_file = LaunchConfiguration('params_file')
-	mission_file = Path(LaunchConfiguration('mission_file').perform(context))
+	mission_file = LaunchConfiguration('mission_file')
 	# storage_overrides = load_storage_parameter_overrides(mission_file)
 	
 	vision_bridge = Node(
@@ -41,14 +41,14 @@ def get_maixcam_test_nodes(context, launch_state: dict[str, Node]) -> list:
 		executable='vision_bridge',
 		name='vision_bridge',
 		output='screen',
-		parameters=[params_file, mission_file],
+		parameters=[params_file, {'mission_file': mission_file}],
 	)
 	histogram_generator = Node(
 		package='ff_magpie_ros',
 		executable='histogram_generator',
 		name='histogram_generator',
 		output='screen',
-		parameters=[params_file, mission_file],
+		parameters=[params_file, {'mission_file': mission_file}],
 	)
 	launch_state['vision_bridge'] = vision_bridge
 	
@@ -65,7 +65,7 @@ def get_maixcam_test_scripts(context, launch_state: dict[str, Node]) -> list:
 			'geometry_msgs/msg/PoseWithCovarianceStamped',
 			"{header: {frame_id: 'map'}, pose: {pose: {position: {x: 0.0, y: 0.0, z: 0.0}, orientation: {x: 0.0, y: 0.0, z: 0.0, w: 1.0}}}}",
 		],
-		output='screen',
+		# output='screen',
 	)
 
 	return [*ssh_script, fake_pose_publish]

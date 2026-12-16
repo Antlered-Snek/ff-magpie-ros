@@ -243,7 +243,7 @@ class VisionBridge(Node):
 		self.csv_file_prefix = str(self.get_parameter('file_prefix').get_parameter_value().string_value).replace("<LOCATION>", location_dir)
 
 		# Getting ROS COmmunication Parameters as strings
-		camera_data_topic 	 :str = str(self.get_parameter('camera_data_topic').get_parameter_value().string_value)
+		# camera_data_topic 	 :str = str(self.get_parameter('camera_data_topic').get_parameter_value().string_value)
 		camera_debug_topic	 :str = str(self.get_parameter('camera_debug_topic').get_parameter_value().string_value)
 		camera_command_topic :str = str(self.get_parameter('camera_command_topic').get_parameter_value().string_value)
 		slam_pose_topic		 :str = str(self.get_parameter('slam_pose_topic').get_parameter_value().string_value)
@@ -323,10 +323,7 @@ class VisionBridge(Node):
 			receive_socket.bind((self.listen_host, self.listen_port))
 		except OSError as error:
 			receive_socket.close()
-			self.get_logger().error(
-				f'Cannot listen for telemetry on '
-				f'{self.listen_host}:{self.listen_port}: {error}'
-			)
+			self.get_logger().error(f'{RED}Cannot listen for telemetry on {self.listen_host}:{self.listen_port}: {error}{RESET}')
 			return
 
 		with receive_socket:

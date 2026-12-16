@@ -71,14 +71,11 @@ class MQTTBridge(Node):
 		# Invalid settings fail at startup rather than silently changing
 		# delivery reliability or message buffering.
 		qos = int(self.get_parameter('mqtt_qos').value)
-		if qos not in (0, 1, 2):
-			raise ValueError('mqtt_qos must be 0, 1, or 2')
+		if qos not in (0, 1, 2):	raise ValueError('mqtt_qos must be 0, 1, or 2')
 		keepalive = int(self.get_parameter('mqtt_keepalive').value)
-		if keepalive <= 0:
-			raise ValueError('mqtt_keepalive must be greater than zero')
+		if keepalive <= 0:			raise ValueError('mqtt_keepalive must be greater than zero')
 		queue_depth = int(self.get_parameter('ros_queue_depth').value)
-		if queue_depth <= 0:
-			raise ValueError('ros_queue_depth must be greater than zero')
+		if queue_depth <= 0:		raise ValueError('ros_queue_depth must be greater than zero')
 		routes = [
 			_parse_subscription(str(route))
 			for route in self.get_parameter('subscriptions').value

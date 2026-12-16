@@ -26,14 +26,14 @@ def launch_maixcam_ssh(context: Any, camera_action: Any) -> list[Any]:
 		config = yaml.safe_load(config_file)
 
 	try:
-		camera_params = config['camera']['ros__parameters']
+		camera_params = config['vision_bridge']['ros__parameters']
 		username = str(camera_params['hostname']).strip()
 		password = str(camera_params['password'])
 		host = str(camera_params['target_ip']).strip()
 		package_path = str(camera_params['ssh_package_name']).rstrip('/')
 	except (KeyError, TypeError) as error:
 		raise ValueError(
-			'params_file must define camera.ros__parameters '
+			'params_file must define vision_bridge.ros__parameters '
 			'hostname, password, target_ip, and ssh_package_name'
 		) from error
 
