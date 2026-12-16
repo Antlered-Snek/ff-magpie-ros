@@ -30,7 +30,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            'camera = ff_magpie_ros.camera:main',
+            'vision_bridge = ff_magpie_ros.vision_bridge:main',
             'lidar_parser = ff_magpie_ros.lidar_parser:main',
             'histogram_generator = ff_magpie_ros.histogram_generator:main',
             'mqtt_bridge = ff_magpie_ros.mqtt_bridge:main',

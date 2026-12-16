@@ -113,6 +113,7 @@ class SerialBridge(Node):
 
 	def __init__(self) -> None:
 		super().__init__('serial_bridge')
+		self.declare_parameter('printing_serial', False)
 
 		self.declare_parameter('serial_port', '')
 		self.declare_parameter('serial_baud', 115200)
@@ -148,6 +149,7 @@ class SerialBridge(Node):
 		self._angular:	float = 0.0
 		self._servo:	bool = False
 		self._magnet:	bool = False
+		self.printing_serial = bool(self.get_parameter('printing_serial').value)
 
 		self._odometry_publisher = self.create_publisher(
 			Odometry, self.odometry_topic, 10
@@ -205,6 +207,7 @@ class SerialBridge(Node):
 
 	def _print_serial_to_console(self, message: TelemetryData) -> None:
 		"""Debug function that prints incoming serial data to terminal"""
+		if (not self.printing_serial): return
 		self.get_logger().info(
 			f'Linear Velocity: {message.linear} | '
 			f'Angular Velocity: {message.angular} | '
