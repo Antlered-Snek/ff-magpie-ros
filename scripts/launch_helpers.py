@@ -2,7 +2,6 @@
 
 from pathlib import Path
 import shlex
-import sys
 from typing import Any
 
 from launch.actions import EmitEvent, ExecuteProcess, RegisterEventHandler
@@ -44,9 +43,11 @@ def launch_maixcam_ssh(context: Any, camera_action: Any) -> list[Any]:
 			'must not be empty'
 		)
 
-	deactivate_script = f"systemctl stop launcher"
 	remote_script = f'{package_path}/main.py'
-	script_command = f'{deactivate_script}; python3 {shlex.quote(remote_script)} > /dev/null'
+	script_command = (
+		f'systemctl stop launcher; '
+		f'python3 {shlex.quote(remote_script)} > /dev/null'
+	)
 	remote_command = f'bash -lc {shlex.quote(script_command)}'
 	ssh_process = ExecuteProcess(
 		cmd=[
@@ -78,22 +79,20 @@ def launch_maixcam_ssh(context: Any, camera_action: Any) -> list[Any]:
 	]
 
 
-def load_storage_parameter_overrides(
-	mission_file: Path,
-) -> dict[str, dict[str, dict[str, str]]]:
+def load_storage_parameter_overrides(mission_file: Path) -> dict[str, dict[str, dict[str, str]]]:
 	"""Resolve dataset directories from the mission's location."""
 	location = load_location_name(mission_file)
-
 	data_dir = Path.home() / '.ros' / 'ff_magpie' / location
+	tracked_dir = str(data_dir / 'dataset_tracked')
 	return {
-		'camera': {
+		'vision_bridge': {
 			'ros__parameters': {
-				'output_dir': str(data_dir / 'dataset_tracked'),
+				'output_dir': tracked_dir,
 			},
 		},
 		'histogram_generator': {
 			'ros__parameters': {
-				'tracked_dir': str(data_dir / 'dataset_tracked'),
+				'tracked_dir': tracked_dir,
 				'filtered_dir': str(data_dir / 'dataset_filtered'),
 				'histogram_dir': str(data_dir / 'dataset_histogram'),
 			},

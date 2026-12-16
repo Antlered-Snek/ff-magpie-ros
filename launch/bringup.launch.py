@@ -14,16 +14,44 @@ from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
-from scripts.launch_helpers import (
-    launch_maixcam_ssh,
-    load_storage_parameter_overrides,
-)
+from scripts.launch_helpers import launch_maixcam_ssh, load_storage_parameter_overrides
 
 
-def launch_nodes(context):
+def get_bringup_arguments() -> list:
+    """Declare the launch arguments."""
+    package_share = FindPackageShare('ff_magpie_ros')
+    return [
+        DeclareLaunchArgument(
+            'params_file',
+            default_value=PathJoinSubstitution([
+                package_share, 'config', 'params.yaml',
+            ]),
+            description='Path to the ROS parameter file.',
+        ),
+        DeclareLaunchArgument(
+            'mission_file',
+            default_value=PathJoinSubstitution([
+                package_share, 'config', 'mission.yaml',
+            ]),
+            description='Path to the mission configuration file.',
+        ),
+        DeclareLaunchArgument(
+            'slam_params_file',
+            default_value=PathJoinSubstitution([
+                package_share, 'config', 'slam_mapping.yaml',
+            ]),
+            description='Path to the slam_toolbox parameter file.',
+        ),
+    ]
+
+
+def get_bringup_nodes(context, launch_state: dict[str, Node]) -> list:
+    """Create the bringup nodes and included SLAM launch."""
     params_file = LaunchConfiguration('params_file').perform(context)
-    mission_file = LaunchConfiguration('mission_file').perform(context)
-    storage_overrides = load_storage_parameter_overrides(Path(mission_file))
+    mission_file = Path(
+        LaunchConfiguration('mission_file').perform(context)
+    )
+    storage_overrides = load_storage_parameter_overrides(mission_file)
     camera_node = Node(
         package='ff_magpie_ros',
         executable='camera',
@@ -31,8 +59,8 @@ def launch_nodes(context):
         output='screen',
         parameters=[params_file, storage_overrides['camera']],
     )
+    launch_state['camera_node'] = camera_node
     return [
-        *launch_maixcam_ssh(context, camera_node),
         camera_node,
         Node(
             package='ff_magpie_ros',
@@ -62,57 +90,38 @@ def launch_nodes(context):
             output='screen',
             parameters=[params_file],
         ),
-    ]
-
-
-def generate_launch_description() -> LaunchDescription:
-    # Resolve params from the installed package share directory.
-    default_params_file = PathJoinSubstitution([
-        FindPackageShare('ff_magpie_ros'),
-        'config',
-        'params.yaml',
-    ])
-    slam_params_file = PathJoinSubstitution([
-        FindPackageShare('ff_magpie_ros'),
-        'config',
-        'slam_mapping.yaml',
-    ])
-    slam_launch_file = PathJoinSubstitution([
-        FindPackageShare('slam_toolbox'),
-        'launch',
-        'online_async_launch.py',
-    ])
-
-    # LaunchDescription lists the actions ROS runs for this launch.
-    return LaunchDescription([
-        # Allow a different parameter YAML to be selected, e.g.
-        # params_file:=/path/to/params.yaml on the ros2 launch command.
-        DeclareLaunchArgument(
-            'params_file',
-            default_value=default_params_file,
-            description='Path to the ROS parameter file.',
-        ),
-        DeclareLaunchArgument(
-            'mission_file',
-            default_value=PathJoinSubstitution([
-                FindPackageShare('ff_magpie_ros'),
-                'config',
-                'mission.yaml',
-            ]),
-            description='Path to the mission configuration file.',
-        ),
-        DeclareLaunchArgument(
-            'slam_params_file',
-            default_value=slam_params_file,
-            description='Path to the slam_toolbox parameter file.',
-        ),
-        OpaqueFunction(function=launch_nodes),
-        # Use slam_toolbox's lifecycle-aware async mapping launch.
         IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(slam_launch_file),
+            PythonLaunchDescriptionSource(PathJoinSubstitution([
+                FindPackageShare('slam_toolbox'),
+                'launch',
+                'online_async_launch.py',
+            ])),
             launch_arguments={
                 'slam_params_file': LaunchConfiguration('slam_params_file'),
                 'use_sim_time': 'false',
             }.items(),
+        ),
+    ]
+
+
+def get_bringup_scripts(
+    context, launch_state: dict[str, Node]
+) -> list:
+    """Launch the external MaixCAM SSH session."""
+    return launch_maixcam_ssh(context, launch_state['camera_node'])
+
+
+def generate_launch_description() -> LaunchDescription:
+    """Compose arguments, nodes, and external scripts."""
+    launch_state: dict[str, Node] = {}
+    return LaunchDescription([
+        *get_bringup_arguments(),
+        OpaqueFunction(
+            function=get_bringup_nodes,
+            args=[launch_state],
+        ),
+        OpaqueFunction(
+            function=get_bringup_scripts,
+            args=[launch_state],
         ),
     ])

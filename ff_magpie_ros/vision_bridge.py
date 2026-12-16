@@ -2,12 +2,14 @@
 
 """ROS 2 bridge for ff-magpie-cam UDP telemetry and settings."""
 
+import os
 import csv
 import json
 import math
 import socket
 import threading
 import time
+import yaml
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,6 +19,8 @@ from geometry_msgs.msg import PoseWithCovarianceStamped
 import rclpy
 from rclpy.node import Node
 from std_msgs.msg import String
+
+from ament_index_python.packages import get_package_share_directory
 
 
 # ANSI Colors
@@ -187,11 +191,12 @@ def save_tracked_detections(
 
 
 # ROS Node
-class Camera(Node):
+class VisionBridge(Node):
 	"""Receive camera telemetry and send camera settings over UDP."""
 
 	def __init__(self) -> None:
 		super().__init__('vision_bridge')
+		self.declare_parameter('mission_file', 'config/mission.yaml')
 
 		# Declaring Network Parameters
 		self.declare_parameter('listen_host', '0.0.0.0')
@@ -211,6 +216,14 @@ class Camera(Node):
 		self.declare_parameter('camera_debug_topic', '')
 		self.declare_parameter('camera_command_topic', '')
 		self.declare_parameter('slam_pose_topic', '')
+
+		# Getting Mission Location Directory
+		pkg_share = get_package_share_directory('ff_magpie_ros')
+		rel_path = str(self.get_parameter('mission_file').value)
+		mission_file_path = os.path.join(pkg_share, rel_path)
+		with open(mission_file_path, 'r') as f:
+			mission_file = yaml.full_load(f)
+		location_dir = mission_file.get('location_dir')
 		
 		# Getting Network Parameters as properties
 		self.listen_host	= str(self.get_parameter('listen_host').get_parameter_value().string_value)
@@ -219,8 +232,8 @@ class Camera(Node):
 		target_ip = str(self.get_parameter('target_ip').get_parameter_value().string_value)
 
 		# Getting Dataset Storage Parameters as properties
-		self.csv_output_dir  = str(self.get_parameter('output_dir').get_parameter_value().string_value)
-		self.csv_file_prefix = str(self.get_parameter('file_prefix').get_parameter_value().string_value)
+		self.csv_output_dir  = str(self.get_parameter('output_dir' ).get_parameter_value().string_value).replace("<LOCATION>", location_dir)
+		self.csv_file_prefix = str(self.get_parameter('file_prefix').get_parameter_value().string_value).replace("<LOCATION>", location_dir)
 
 		# Getting ROS COmmunication Parameters as strings
 		camera_data_topic 	 :str = str(self.get_parameter('camera_data_topic').get_parameter_value().string_value)
@@ -238,7 +251,7 @@ class Camera(Node):
 		self.robot_pose: Optional[tuple[float, float, float]] = None
 		self.robot_pose_frame: Optional[str] = None
 
-		# Storange Properties
+		# Storage Properties
 		self.telemetry_packets_received = 0
 		self.telemetry_packets_processed = 0
 		self.detections_received = 0
@@ -250,7 +263,7 @@ class Camera(Node):
 		self.empty_detection_packets = 0
 
 		# ROS Communication
-		self.telemetry_publisher = self.create_publisher(String, camera_data_topic, 10)
+		# self.telemetry_publisher = self.create_publisher(String, camera_data_topic, 10)
 		self.debug_detections_publisher = self.create_publisher(String, camera_debug_topic, 10)
 		self.command_subscription = self.create_subscription(String, camera_command_topic, self.command_callback, 10)
 		self.pose_subscription = self.create_subscription(PoseWithCovarianceStamped, slam_pose_topic, self.pose_callback, 10,)
@@ -498,7 +511,7 @@ class Camera(Node):
 			if publish:
 				message = String()
 				message.data = json.dumps(payload, separators=(',', ':'))
-				self.telemetry_publisher.publish(message)
+				# self.telemetry_publisher.publish(message)
 
 				# Debug Message published to /camera/debug_detections
 				detections = payload.get('detections', [])
@@ -673,7 +686,7 @@ class Camera(Node):
 
 def main(args: Optional[list[str]] = None) -> None:
 	rclpy.init(args=args)
-	node = Camera()
+	node = VisionBridge()
 	try:
 		rclpy.spin(node)
 	except KeyboardInterrupt:

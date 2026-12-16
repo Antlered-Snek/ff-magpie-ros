@@ -24,7 +24,7 @@ from ff_magpie_ros.histogram_generator import (
     DetectionRecord,
     merge_close_detections,
 )
-from ff_magpie_ros.camera import TRACKED_DETECTION_CSV_FIELDS
+from ff_magpie_ros.vision_bridge import TRACKED_DETECTION_CSV_FIELDS
 
 from nav_msgs.msg import OccupancyGrid
 

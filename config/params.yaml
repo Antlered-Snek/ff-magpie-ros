@@ -1,13 +1,14 @@
 vision_bridge:
   ros__parameters:
-    hostname: 'root'
-    password: 'sipeed' # Default MaixCAM Password for Root. No safety precaution taken because Maix daemon is unsecure anyway
-    ssh_package_name: '/maixapp/apps/ff_magpie_cam'
+    mission_file: config/mission.yaml
+    hostname: root
+    password: sipeed # Default MaixCAM Password for Root. No safety precaution taken because Maix daemon is unsecure anyway
+    ssh_package_name: /maixapp/apps/ff_magpie_cam
     listen_host: 0.0.0.0
     listen_port: 9000
     command_port: 9001
     target_ip: 10.96.240.1
-    output_dir: ~/.ros/ff_magpie/test_room/dataset_tracked
+    output_dir: <LOCATION>/dataset_tracked
     file_prefix: tracked_detections_run
     camera_data_topic: /camera/telemetry
     camera_debug_topic: /camera/debug_detections
@@ -16,39 +17,40 @@ vision_bridge:
 
 lidar_parser:
   ros__parameters:
-    # serial_port: /dev/ttyACM0
+    # serial_port: /dev/serial0
     serial_port: /dev/ttyUSB0
     serial_baud: 230400
     lidarscan_topic: /scan
 
 serial_bridge:
   ros__parameters:
-    serial_port: /dev/ttyAMA0
+    serial_port: /dev/serial1
     serial_baud: 115200
     serial_timeout: 0.1
     serial_tx_pin: 8
     serial_rx_pin: 10
     cmd_vel_topic: /cmd_vel
-    grabber_topic: /grabber/grab
+    grabber_topic: /grabber/command
     odometry_topic: /odometry/serial
-    battery_topic: /telemetry/battery
+    battery_topic: /battery/telemetry
     serial_write_period: 0.1
 
 pilot_interface:
   ros__parameters:
     cmd_vel_topic: /cmd_vel
-    grabber_topic: /grabber/grab
+    grabber_topic: /grabber/command
     linear_speed_ms: 0.5
     angular_speed_degs: 60.0
     key_poll_period: 0.02
 
 histogram_generator:
   ros__parameters:
-    tracked_dir: ~/.ros/ff_magpie/test_room/dataset_tracked
+    mission_file: config/mission.yaml
+    tracked_dir: <LOCATION>/dataset_tracked
     tracked_file_prefix: tracked_detections_run
-    filtered_dir: ~/.ros/ff_magpie/test_room/dataset_filtered
+    filtered_dir: <LOCATION>/dataset_filtered
     filtered_file_prefix: filtered_detections_run
-    histogram_dir: ~/.ros/ff_magpie/test_room/dataset_histogram
+    histogram_dir: <LOCATION>/dataset_histogram
     histogram_file_prefix: detection_prize_histogram
     tolerance_m: 0.02
     histogram_resolution_m: 0.10
@@ -59,7 +61,7 @@ histogram_generator:
 
 mqtt_bridge:
   ros__parameters:
-    credentials_file: ''
+    credentials_file: config/mqtt_credentials.yaml
     mqtt_client_id: ff_magpie_ros
     mqtt_keepalive: 60
     mqtt_qos: 1

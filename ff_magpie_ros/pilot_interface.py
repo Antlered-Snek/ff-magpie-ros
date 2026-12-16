@@ -12,7 +12,7 @@ from geometry_msgs.msg import Twist
 import rclpy
 from rclpy.node import Node
 
-from std_msgs.msg import Bool
+from std_msgs.msg import Int8MultiArray
 
 
 def velocity_for_key(
@@ -37,8 +37,8 @@ class PilotInterface(Node):
 	def __init__(self) -> None:
 		"""Create publishers and start polling the terminal."""
 		super().__init__('pilot_interface')
-		self.declare_parameter('cmd_vel_topic', '/cmd_vel')
-		self.declare_parameter('grabber_topic', '/grabber/grab')
+		self.declare_parameter('cmd_vel_topic', '')
+		self.declare_parameter('grabber_topic', '')
 		self.declare_parameter('linear_speed_ms', 0.2)
 		self.declare_parameter('angular_speed_degs', 0.5)
 		self.declare_parameter('key_poll_period', 0.02)
@@ -48,40 +48,30 @@ class PilotInterface(Node):
 		self.linear_speed = float(self.get_parameter('linear_speed_ms').value)
 		self.angular_speed = float(self.get_parameter('angular_speed_degs').value) * math.pi / 180	# Convert to radians
 		poll_period = float(self.get_parameter('key_poll_period').value)
-		if not math.isfinite(self.linear_speed) or self.linear_speed < 0:
-			raise ValueError('linear_speed must be finite and non-negative')
-		if not math.isfinite(self.angular_speed) or self.angular_speed < 0:
-			raise ValueError('angular_speed must be finite and non-negative')
-		if not math.isfinite(poll_period) or poll_period <= 0:
-			raise ValueError(
-				'key_poll_period must be finite and greater than zero'
-			)
+		
+		# Check if values are valid
+		if not math.isfinite(self.linear_speed) or self.linear_speed < 0:		raise ValueError('linear_speed must be finite and non-negative')
+		if not math.isfinite(self.angular_speed) or self.angular_speed < 0:		raise ValueError('angular_speed must be finite and non-negative')
+		if not math.isfinite(poll_period) or poll_period <= 0:					raise ValueError('key_poll_period must be finite and greater than zero')
 
-		self._linear = 0.0
-		self._angular = 0.0
-		self._grabber = False
-		self._velocity_publisher = self.create_publisher(
-			Twist, self.cmd_vel_topic, 10
-		)
-		self._grabber_publisher = self.create_publisher(
-			Bool, self.grabber_topic, 10
-		)
+		self._linear:	float = 0.0
+		self._angular:	float = 0.0
+		self._servo:	bool  = False
+
+		self._velocity_publisher = self.create_publisher(Twist, self.cmd_vel_topic, 10)
+		self._grabber_publisher	 = self.create_publisher(Int8MultiArray, self.grabber_topic, 10)
 		self.create_timer(poll_period, self._poll_keyboard)
-		self.get_logger().info(
-			'W/S: linear, A/D: angular, X: stop, Space: toggle grabber'
-		)
+		self.get_logger().info('W/S: linear, A/D: angular, X: stop, Space: toggle grabber')
 
 	def _poll_keyboard(self) -> None:
 		while select.select([sys.stdin], [], [], 0)[0]:
-			key = os.read(
-				sys.stdin.fileno(), 1
-			).decode('ascii', errors='ignore')
+			key = os.read(sys.stdin.fileno(), 1).decode('ascii', errors='ignore')
 			if not key:
 				return
 			if key == ' ':
-				self._grabber = not self._grabber
-				grabber_message = Bool()
-				grabber_message.data = self._grabber
+				self._servo = not self._servo
+				grabber_message		 = Int8MultiArray()
+				grabber_message.data = [int(self._servo), 0]
 				self._grabber_publisher.publish(grabber_message)
 				continue
 

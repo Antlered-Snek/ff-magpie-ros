@@ -13,46 +13,94 @@ import rclpy
 from rclpy.node import Node
 
 import serial
-
-from std_msgs.msg import Bool, Float32MultiArray, MultiArrayDimension
+from dataclasses import asdict, dataclass
+import json
+from std_msgs.msg import Bool, Int8MultiArray, Float32MultiArray, MultiArrayDimension
 
 
 SERIAL_RETRY_INTERVAL = 2.0
 
 
-def format_outgoing_message(
-	linear: float,
-	angular: float,
-	grabber: bool,
-) -> str:
+
+# Data Classes
+@dataclass
+class TelemetryData:
+	linear:		float = 0.0
+	angular:	float = 0.0
+	servo:		bool = False
+	magnet:		bool = False
+	cell1_mv:	int = 0
+	cell2_mv:	int = 0
+	distance:	int = 0
+
+	def to_json(self) -> str:
+		return json.dumps(asdict(self))
+
+	@classmethod
+	def from_json(cls, raw: str) -> "TelemetryData":
+		return cls(**json.loads(raw))
+
+@dataclass
+class SerialCommandData:
+	linear:		float = 0.0
+	angular:	float = 0.0
+	servo:		bool = False
+	magnet:		bool = False
+
+	def to_json(self) -> str:
+		return json.dumps(asdict(self))
+
+	@classmethod
+	def from_json(cls, raw: str) -> "SerialCommandData":
+		return cls(**json.loads(raw))
+
+# Functions
+def format_outgoing_message(command: SerialCommandData) -> str:
 	"""Format the command line sent to the Raspberry Pi."""
-	linear = linear if math.isfinite(linear) else 0.0
-	angular = angular if math.isfinite(angular) else 0.0
-	return f'{linear},{angular},{1 if grabber else 0}\n'
+	linear	= command.linear
+	angular	= command.angular
+	servo	= command.servo
+	magnet	= command.magnet
+
+	# Make sure values are within range
+	linear	= linear	if math.isfinite(linear)	else 0.0
+	angular = angular	if math.isfinite(angular)	else 0.0
+	return f'{linear},{angular},{1 if servo else 0},{1 if magnet else 0}\n'
 
 
-def parse_incoming_message(line: bytes | str) -> tuple[float, float, bool, float, float, float]:
-	"""Parse telemetry received from the Raspberry Pi."""
+def parse_incoming_message(line: bytes | str) -> TelemetryData:
+	"""Parse one comma-separated telemetry line into TelemetryData."""
 	if isinstance(line, bytes):
 		line = line.decode('ascii')
 	fields = line.strip().split(',')
-	if len(fields) != 6:
+	if len(fields) != 7:
 		raise ValueError(
-			'Serial telemetry must contain six comma-separated fields'
+			'Serial telemetry must contain seven comma-separated fields'
 		)
-	values = tuple(float(field) for field in fields[:3])
-	cell1_mv, cell2_mv, distance = (float(field) for field in fields[3:])
-	finite_values = (*values, cell1_mv, cell2_mv, distance)
-	if not all(math.isfinite(value) for value in finite_values):
-		raise ValueError('Serial telemetry fields must be finite numbers')
-	return (
-		values[0],
-		values[1],
-		values[2] != 0.0,
-		cell1_mv,
-		cell2_mv,
-		distance,
-)
+	linear	 = float(fields[0])
+	angular	 = float(fields[1])
+	servo	 = float(fields[2])
+	magnet	 = float(fields[3])
+	cell1_mv = float(fields[4])
+	cell2_mv = float(fields[5])
+	distance = float(fields[6])
+	finite_values = ( linear, angular, servo, magnet, cell1_mv, cell2_mv, distance )
+
+	# Check values
+	if not all(math.isfinite(value) for value in finite_values):				raise ValueError('Serial telemetry fields must be finite numbers')
+	if not all(value.is_integer() for value in (servo, magnet)):				raise ValueError('Serial telemetry servo and magnet fields must be 0 or 1')
+	if servo not in (0.0, 1.0) or magnet not in (0.0, 1.0):						raise ValueError('Serial telemetry servo and magnet fields must be 0 or 1')
+	if not all(value.is_integer() for value in (cell1_mv, cell2_mv, distance)):	raise ValueError('Serial telemetry integer fields must contain whole numbers')
+	
+	return TelemetryData(
+		linear=linear,
+		angular=angular,
+		servo=servo != 0.0,
+		magnet=magnet != 0.0,
+		cell1_mv=int(cell1_mv),
+		cell2_mv=int(cell2_mv),
+		distance=int(distance),
+	)
 
 
 # Short aliases keep the helper names convenient for small scripts and tests.
@@ -66,15 +114,15 @@ class SerialBridge(Node):
 	def __init__(self) -> None:
 		super().__init__('serial_bridge')
 
-		self.declare_parameter('serial_port', '/dev/ttyAMA0')
+		self.declare_parameter('serial_port', '')
 		self.declare_parameter('serial_baud', 115200)
 		self.declare_parameter('serial_timeout', 0.1)
 		self.declare_parameter('serial_tx_pin', 8)
 		self.declare_parameter('serial_rx_pin', 10)
-		self.declare_parameter('cmd_vel_topic', '/cmd_vel')
-		self.declare_parameter('grabber_topic', '/grabber/grab')
-		self.declare_parameter('odometry_topic', '/odometry/serial')
-		self.declare_parameter('battery_topic', '/telemetry/battery')
+		self.declare_parameter('cmd_vel_topic', '')
+		self.declare_parameter('grabber_topic', '')
+		self.declare_parameter('odometry_topic', '')
+		self.declare_parameter('battery_topic', '')
 		self.declare_parameter('serial_write_period', 0.1)
 
 		self.port = str(self.get_parameter('serial_port').value)
@@ -96,9 +144,10 @@ class SerialBridge(Node):
 		self.ser: serial.Serial | None = None
 		self._last_connection_attempt = -SERIAL_RETRY_INTERVAL
 		self._serial_is_connected = False
-		self._linear = 0.0
-		self._angular = 0.0
-		self._grabber = False
+		self._linear:	float = 0.0
+		self._angular:	float = 0.0
+		self._servo:	bool = False
+		self._magnet:	bool = False
 
 		self._odometry_publisher = self.create_publisher(
 			Odometry, self.odometry_topic, 10
@@ -106,8 +155,8 @@ class SerialBridge(Node):
 		self._battery_publisher = self.create_publisher(
 			Float32MultiArray, self.battery_topic, 10
 		)
-		self.create_subscription(Twist, self.cmd_vel_topic, self._cmd_vel_callback, 10)
-		self.create_subscription(Bool,	self.grabber_topic, self._grabber_callback, 10)
+		self.create_subscription(Twist,				self.cmd_vel_topic, self._cmd_vel_callback, 10)
+		self.create_subscription(Int8MultiArray,	self.grabber_topic, self._grabber_callback, 10)
 		self.create_timer(write_period, self._serial_loop)
 
 		self.get_logger().info(
@@ -119,8 +168,9 @@ class SerialBridge(Node):
 		self._linear = float(message.linear.x)
 		self._angular = float(message.angular.z)
 
-	def _grabber_callback(self, message: Bool) -> None:
-		self._grabber = bool(message.data)
+	def _grabber_callback(self, message: Int8MultiArray) -> None:
+		self._servo	 = bool(message.data[0])
+		self._magnet = bool(message.data[1])
 
 	def _connect_serial(self) -> bool:
 		now = time.monotonic()
@@ -153,9 +203,13 @@ class SerialBridge(Node):
 		)
 		return True
 
-	def _print_serial_to_console(self, message: tuple[float, float, bool, float, float, float]) -> None:
+	def _print_serial_to_console(self, message: TelemetryData) -> None:
 		"""Debug function that prints incoming serial data to terminal"""
-		self.get_logger().log(f"Linear Velocity: {message[0]}   |   Angular Velocity: {message[1]}   |   Battery Cells: {message[3]} | {message[4]}")
+		self.get_logger().info(
+			f'Linear Velocity: {message.linear} | '
+			f'Angular Velocity: {message.angular} | '
+			f'Battery Cells: {message.cell1_mv} | {message.cell2_mv}'
+		)
 		
 
 	def _serial_loop(self) -> None:
@@ -166,7 +220,13 @@ class SerialBridge(Node):
 
 		try:
 			# Writing Serial
-			outgoing = format_outgoing_message(self._linear, self._angular, self._grabber)
+			command = SerialCommandData(
+				linear=self._linear,
+				angular=self._angular,
+				servo=self._servo,
+				magnet=self._magnet,
+			)
+			outgoing = format_outgoing_message(command)
 			self.ser.write(outgoing.encode('ascii'))
 
 			# Reading Serial
@@ -193,26 +253,21 @@ class SerialBridge(Node):
 				pass
 			self.ser = None
 
-	def _publish_telemetry(
-		self,
-		telemetry: tuple[float, float, bool, float, float, float],
-	) -> None:
-		linear, angular, _grabber, cell1_mv, cell2_mv, _distance = telemetry
+	def _publish_telemetry(self, telemetry: TelemetryData) -> None:
 		odometry = Odometry()
 		odometry.header.stamp = self.get_clock().now().to_msg()
 		odometry.header.frame_id = 'odom'
 		odometry.child_frame_id = 'base_link'
-		odometry.twist.twist.linear.x = linear
-		odometry.twist.twist.angular.z = angular
+		odometry.twist.twist.linear.x = telemetry.linear
+		odometry.twist.twist.angular.z = telemetry.angular
 		odometry.twist.covariance[0] = 0.05
 		odometry.twist.covariance[35] = 0.1
 		self._odometry_publisher.publish(odometry)
 
+		# Battery Telemetry
 		battery = Float32MultiArray()
-		battery.layout.dim = [
-			MultiArrayDimension(label='cell voltage (mV)', size=2, stride=2)
-		]
-		battery.data = [cell1_mv, cell2_mv]
+		battery.layout.dim = [ MultiArrayDimension(label='cell voltage (mV)', size=2, stride=2) ]
+		battery.data = [float(telemetry.cell1_mv), float(telemetry.cell2_mv)]
 		self._battery_publisher.publish(battery)
 
 	def close(self) -> None:

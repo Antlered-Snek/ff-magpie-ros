@@ -10,8 +10,9 @@ import os
 from pathlib import Path
 import tempfile
 import time
+import yaml
 
-from ff_magpie_ros.camera import TRACKED_DETECTION_CSV_FIELDS
+from ff_magpie_ros.vision_bridge import TRACKED_DETECTION_CSV_FIELDS
 
 from nav_msgs.msg import OccupancyGrid
 import numpy as np
@@ -19,6 +20,8 @@ import rclpy
 from rclpy.node import Node
 from scipy.ndimage import gaussian_filter
 from std_msgs.msg import String
+
+from ament_index_python.packages import get_package_share_directory
 
 
 # Functions and Dataclassess
@@ -338,6 +341,7 @@ class HistogramGenerator(Node):
 
 	def __init__(self) -> None:
 		super().__init__('histogram_generator')
+		self.declare_parameter('mission_file', 'config/mission.yaml')
 		
 		# Declaring Histogram Parameters
 		self.declare_parameter('tolerance_m', 0.02)
@@ -357,7 +361,13 @@ class HistogramGenerator(Node):
 		self.declare_parameter('command_topic', '/histogram_generator/command')
 		self.declare_parameter('histogram_topic', '/histogram_generator/prize_grid')
 
-		# TODO: Get the topics out to a string
+		# Getting Mission Location Directory
+		pkg_share = get_package_share_directory('ff_magpie_ros')
+		rel_path = str(self.get_parameter('mission_file').value)
+		mission_file_path = os.path.join(pkg_share, rel_path)
+		with open(mission_file_path, 'r') as f:
+			mission_file = yaml.full_load(f)
+		location_dir = mission_file.get('location_dir')
 		
 		# Getting Histogram Parameters as properties
 		self.tolerance_m = float(self.get_parameter('tolerance_m').value)
@@ -366,11 +376,11 @@ class HistogramGenerator(Node):
 		self.max_histogram_cells = int(self.get_parameter('max_histogram_cells').value)		
 
 		# Getting Dataset Storage Parameters as properties
-		self.tracked_dir = Path(str(self.get_parameter('tracked_dir').value)).expanduser()
+		self.tracked_dir = Path(str(self.get_parameter('tracked_dir').value).replace("<LOCATION>", location_dir)).expanduser()
 		self.tracked_file_prefix = str(self.get_parameter('tracked_file_prefix').value)
-		self.filtered_dir = Path(str(self.get_parameter('filtered_dir').value)).expanduser()
+		self.filtered_dir = Path(str(self.get_parameter('filtered_dir').value).replace("<LOCATION>", location_dir)).expanduser()
 		self.filtered_file_prefix = str(self.get_parameter('filtered_file_prefix').value)
-		self.histogram_dir = Path(str(self.get_parameter('histogram_dir').value)).expanduser()
+		self.histogram_dir = Path(str(self.get_parameter('histogram_dir').value).replace("<LOCATION>", location_dir)).expanduser()
 		self.histogram_file_prefix = str(self.get_parameter('histogram_file_prefix').value)
 
 		# Getting ROS Communication Parameters as strings
