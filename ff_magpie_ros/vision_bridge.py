@@ -135,12 +135,19 @@ def parse_command(line: str) -> Optional[dict[str, Any]]:
 			return {'type': 'camera_settings', 'angle_deg': float(value)}
 		except ValueError:
 			return None
-	if command in ('calibration', 'start_calibration'):
+	if command == 'calibration':
 		if value.lower() not in ('on', 'off', 'start', 'true', 'false'):
 			return None
 		return {
 			'type': 'start_calibration',
 			'start_calibration': value.lower() in ('on', 'start', 'true'),
+		}
+	if command == 'streaming':
+		if value.lower() not in ('on', 'off', 'start', 'true', 'false'):
+			return None
+		return {
+			'type': 'start_streaming',
+			'start_streaming': value.lower() in ('on', 'start', 'true'),
 		}
 	return None
 
@@ -300,7 +307,8 @@ class VisionBridge(Node):
 			f"{GREEN}           - target_ip{RESET}\n\n" \
 			
 			f"{GREEN}          Special Commands:{RESET}\n" \
-			f"{GREEN}           - calibration start{RESET}\n" \
+			f"{GREEN}           - calibration {YELLOW}start | stop{RESET}\n" \
+			f"{GREEN}           - streaming {YELLOW}start | stop{RESET}\n" \
 			f"{GREEN}           - start{RESET}\n" \
 			f"{GREEN}           - quit{RESET}\n" \
 			f"{GREEN}           - stop{RESET}\n" \
@@ -588,7 +596,7 @@ class VisionBridge(Node):
 		if payload is None:
 			self._warn_throttled(
 				'bad_command',
-				'Unknown or invalid command. Usage: height <meters>, angle <degrees>, or calibration <on|off|start>',
+				'Unknown or invalid command. Usage: height <meters>, angle <degrees>, calibration <on|off|start>, or streaming <on|off|start>',
 			)
 			return
 
