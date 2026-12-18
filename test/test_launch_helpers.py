@@ -15,17 +15,17 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+import yaml
 from launch.events.process import ProcessExited
 from launch_ros.actions import Node
 
-import pytest
-import scripts.launch_helpers as launch_helpers
+from scripts import launch_helpers
 from scripts.launch_helpers import (
     launch_maixcam_ssh,
     load_mapping_map_path,
     load_storage_parameter_overrides,
 )
-import yaml
 
 
 class _LaunchConfig:

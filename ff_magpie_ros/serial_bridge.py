@@ -2,21 +2,17 @@
 
 """Bridge NAV2 and grabber commands to the Raspberry Pi serial link."""
 
+import json
 import math
 import time
-
-from geometry_msgs.msg import Twist
-
-from nav_msgs.msg import Odometry
+from dataclasses import asdict, dataclass
 
 import rclpy
-from rclpy.node import Node
-
 import serial
-from dataclasses import asdict, dataclass
-import json
-from std_msgs.msg import Bool, Int8MultiArray, Float32MultiArray, MultiArrayDimension
-
+from geometry_msgs.msg import Twist
+from nav_msgs.msg import Odometry
+from rclpy.node import Node
+from std_msgs.msg import Float32MultiArray, Int8MultiArray, MultiArrayDimension
 
 SERIAL_RETRY_INTERVAL = 2.0
 

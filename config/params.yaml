@@ -17,8 +17,8 @@ vision_bridge:
 
 lidar_parser:
   ros__parameters:
-    # serial_port: /dev/serial0
-    serial_port: /dev/ttyUSB0
+    serial_port: /dev/serial0
+    #serial_port: /dev/ttyUSB0
     serial_baud: 230400
     lidarscan_topic: /scan
 

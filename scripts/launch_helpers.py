@@ -1,17 +1,16 @@
 """Helpers shared by the package launch files."""
 
-from pathlib import Path
 import shlex
+from pathlib import Path
 from typing import Any
 
-from launch.actions import EmitEvent, ExecuteProcess, RegisterEventHandler
-from launch.events import matches_action
-from launch.event_handlers import OnProcessExit
-from launch.events.process import ShutdownProcess
-from ament_index_python.packages import get_package_share_directory
-from launch.substitutions import LaunchConfiguration
-
 import yaml
+from ament_index_python.packages import get_package_share_directory
+from launch.actions import EmitEvent, ExecuteProcess, RegisterEventHandler
+from launch.event_handlers import OnProcessExit
+from launch.events import matches_action
+from launch.events.process import ShutdownProcess
+from launch.substitutions import LaunchConfiguration
 
 pkg_share = Path(get_package_share_directory('ff_magpie_ros'))
 ssh_wait_path = str(pkg_share / 'scripts' / 'ssh_wait.py')

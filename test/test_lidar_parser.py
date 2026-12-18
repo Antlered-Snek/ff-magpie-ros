@@ -16,13 +16,13 @@ import struct
 from types import SimpleNamespace
 from typing import cast
 
+import serial
+
 from ff_magpie_ros.lidar_parser import (
-    ld06_crc8,
     LidarParser,
+    ld06_crc8,
     parse_ld06_packet,
 )
-
-import serial
 
 
 def build_packet() -> bytes:

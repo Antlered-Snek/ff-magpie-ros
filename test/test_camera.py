@@ -13,25 +13,24 @@
 # limitations under the License.
 
 import csv
-from datetime import datetime, timezone
 import json
 import math
-from pathlib import Path
 import threading
+from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
-from ff_magpie_ros import camera as camera_module
-from ff_magpie_ros.camera import (
-    detection_map_coordinates,
-    Camera,
-    save_tracked_detections,
-    TrackedDetections,
-)
-
 import pytest
-
+from ff_magpie_ros.camera import (
+    Camera,
+    TrackedDetections,
+    detection_map_coordinates,
+    save_tracked_detections,
+)
 from std_msgs.msg import String
+
+from ff_magpie_ros import camera as camera_module
 
 
 def test_detection_map_coordinates_applies_robot_pose() -> None:
@@ -77,7 +76,7 @@ def test_store_telemetry_aggregates_same_id_by_confidence() -> None:
     assert stored.conf_highest == pytest.approx(0.75)
     assert stored.frame_id == 'map'
     assert payloads[0]['detections'][0]['frame_id'] == 'map'
-    assert stored.first_seen.tzinfo == timezone.utc
+    assert stored.first_seen.tzinfo == UTC
     assert stored.last_seen >= stored.first_seen
     assert payloads[0]['detections'][0]['x'] == pytest.approx(2.0)
     assert payloads[0]['detections'][0]['y'] == pytest.approx(2.0)
@@ -111,19 +110,8 @@ def test_process_pending_telemetry_counts_detections_without_pose() -> None:
     reader.empty_detection_packets = 0
     reader._last_warn_time = {}
     reader._log_periodic_summary = lambda: None
-    setattr(
-        reader,
-        'get_logger',
-        lambda: SimpleNamespace(
-            warning=warnings.append,
-            info=lambda message: None,
-        ),
-    )
-    setattr(
-        reader,
-        'telemetry_publisher',
-        SimpleNamespace(publish=lambda message: None),
-    )
+    reader.get_logger = lambda: SimpleNamespace(warning=warnings.append, info=lambda message: None)
+    reader.telemetry_publisher = SimpleNamespace(publish=lambda message: None)
 
     Camera.process_pending_telemetry(
         cast(Camera, reader),
@@ -217,19 +205,11 @@ def test_main_flushes_pending_telemetry_before_saving(
     reader.detections_skipped_without_pose = 0
     reader.empty_detection_packets = 0
     reader._log_periodic_summary = lambda: None
-    setattr(reader, 'get_logger', lambda: logger)
-    setattr(
-        reader,
-        'telemetry_publisher',
-        SimpleNamespace(publish=lambda message: None),
-    )
-    setattr(
-        reader,
-        'debug_detections_publisher',
-        SimpleNamespace(publish=lambda message: None),
-    )
-    setattr(reader, 'close', lambda: events.append('close'))
-    setattr(reader, 'destroy_node', lambda: events.append('destroy'))
+    reader.get_logger = lambda: logger
+    reader.telemetry_publisher = SimpleNamespace(publish=lambda message: None)
+    reader.debug_detections_publisher = SimpleNamespace(publish=lambda message: None)
+    reader.close = lambda: events.append('close')
+    reader.destroy_node = lambda: events.append('destroy')
 
     def save_dataset(
         saved_dataset: dict[int, TrackedDetections],
@@ -274,7 +254,7 @@ def test_main_flushes_pending_telemetry_before_saving(
 
 
 def test_save_to_csv_writes_timestamped_dataset(tmp_path: Path) -> None:
-    timestamp = datetime(2026, 11, 25, 4, 0, tzinfo=timezone.utc)
+    timestamp = datetime(2026, 11, 25, 4, 0, tzinfo=UTC)
     dataset = {
         7: TrackedDetections(
             id=7,
@@ -311,7 +291,7 @@ def test_save_to_csv_raises_if_written_rows_do_not_verify(
     monkeypatch,
     tmp_path: Path,
 ) -> None:
-    timestamp = datetime(2026, 11, 25, 4, 0, tzinfo=timezone.utc)
+    timestamp = datetime(2026, 11, 25, 4, 0, tzinfo=UTC)
     dataset = {
         7: TrackedDetections(
             id=7,

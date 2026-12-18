@@ -3,24 +3,25 @@
 # Modules
 from pathlib import Path
 
-	# Launch
-from launch import LaunchDescription
 from launch.actions import (
+	DeclareBooleanLaunchArgument,
 	DeclareLaunchArgument,
 	ExecuteProcess,
 	IncludeLaunchDescription,
 	OpaqueFunction,
 	RegisterEventHandler,
-	DeclareBooleanLaunchArgument,
 )
+from launch.conditions import IfCondition
 from launch.event_handlers import OnShutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
-from launch.conditions import IfCondition
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
-	# Scripts
+# Launch
+from launch import LaunchDescription
+
+# Scripts
 from scripts.launch_helpers import load_mapping_map_path
 
 

@@ -3,25 +3,24 @@
 """Merge tracked detections into planning sites and a normalized prize grid."""
 
 import csv
-from dataclasses import dataclass
-from datetime import datetime, timezone
 import math
 import os
-from pathlib import Path
 import tempfile
 import time
-import yaml
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
 
-from ff_magpie_ros.vision_bridge import TRACKED_DETECTION_CSV_FIELDS
-
-from nav_msgs.msg import OccupancyGrid
 import numpy as np
 import rclpy
+import yaml
+from ament_index_python.packages import get_package_share_directory
+from nav_msgs.msg import OccupancyGrid
 from rclpy.node import Node
 from scipy.ndimage import gaussian_filter
 from std_msgs.msg import String
 
-from ament_index_python.packages import get_package_share_directory
+from ff_magpie_ros.vision_bridge import TRACKED_DETECTION_CSV_FIELDS
 
 
 # Functions and Dataclassess
@@ -29,7 +28,7 @@ from ament_index_python.packages import get_package_share_directory
 class DetectionRecord:
 	"""A tracked or filtered detection site."""
 
-	id: int  # noqa: A003
+	id: int
 	first_seen: datetime
 	last_seen: datetime
 	frame_id: str
@@ -71,8 +70,8 @@ def _parse_timestamp(value: str, column: str) -> datetime:
 	except ValueError as error:
 		raise ValueError(f'invalid {column} timestamp {value!r}') from error
 	if timestamp.tzinfo is None:
-		timestamp = timestamp.replace(tzinfo=timezone.utc)
-	return timestamp.astimezone(timezone.utc)
+		timestamp = timestamp.replace(tzinfo=UTC)
+	return timestamp.astimezone(UTC)
 
 
 def read_detection_csv(csv_path: Path) -> list[DetectionRecord]:
@@ -367,7 +366,7 @@ class HistogramGenerator(Node):
 		mission_file_path = os.path.join(pkg_share, rel_path)
 		with open(mission_file_path, 'r') as f:
 			mission_file = yaml.full_load(f)
-		location_dir = mission_file.get('location_dir')
+		location_dir: str = mission_file.get('location_dir')
 		
 		# Getting Histogram Parameters as properties
 		self.tolerance_m = float(self.get_parameter('tolerance_m').value)
@@ -376,12 +375,12 @@ class HistogramGenerator(Node):
 		self.max_histogram_cells = int(self.get_parameter('max_histogram_cells').value)		
 
 		# Getting Dataset Storage Parameters as properties
-		self.tracked_dir = Path(str(self.get_parameter('tracked_dir').value).replace("<LOCATION>", location_dir)).expanduser()
-		self.tracked_file_prefix = str(self.get_parameter('tracked_file_prefix').value)
-		self.filtered_dir = Path(str(self.get_parameter('filtered_dir').value).replace("<LOCATION>", location_dir)).expanduser()
-		self.filtered_file_prefix = str(self.get_parameter('filtered_file_prefix').value)
-		self.histogram_dir = Path(str(self.get_parameter('histogram_dir').value).replace("<LOCATION>", location_dir)).expanduser()
-		self.histogram_file_prefix = str(self.get_parameter('histogram_file_prefix').value)
+		self.tracked_dir:	Path = Path(str(self.get_parameter('tracked_dir').value).replace("<LOCATION>", location_dir)).expanduser()
+		self.filtered_dir:	Path = Path(str(self.get_parameter('filtered_dir').value).replace("<LOCATION>", location_dir)).expanduser()
+		self.histogram_dir: Path = Path(str(self.get_parameter('histogram_dir').value).replace("<LOCATION>", location_dir)).expanduser()
+		self.tracked_file_prefix:	str = str(self.get_parameter('tracked_file_prefix').value)
+		self.filtered_file_prefix:	str = str(self.get_parameter('filtered_file_prefix').value)
+		self.histogram_file_prefix:	str = str(self.get_parameter('histogram_file_prefix').value)
 
 		# Getting ROS Communication Parameters as strings
 		histogram_topic	:str = str(self.get_parameter('histogram_topic').value)
@@ -393,6 +392,11 @@ class HistogramGenerator(Node):
 
 		# Debug Info
 		self.get_logger().info(f'Waiting for the "process" command on {command_topic}')
+
+		# Create directories if they're missing
+		self.tracked_dir.mkdir(parents=True, exist_ok=True)
+		self.filtered_dir.mkdir(parents=True, exist_ok=True)
+		self.histogram_dir.mkdir(parents=True, exist_ok=True)
 
 	def command_callback(self, message: String) -> None:
 		"""
@@ -419,7 +423,7 @@ class HistogramGenerator(Node):
 		return sorted(self.tracked_dir.glob(pattern))
 
 	def _save_filtered_snapshot(self, records: list[DetectionRecord]) -> Path:
-		timestamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S_%fZ')
+		timestamp = datetime.now(UTC).strftime('%Y%m%dT%H%M%S_%fZ')
 		output_path = self.filtered_dir / f'{self.filtered_file_prefix}_{timestamp}.csv'
 		self.filtered_dir.mkdir(parents=True, exist_ok=True)
 		with tempfile.NamedTemporaryFile(
@@ -550,7 +554,7 @@ class HistogramGenerator(Node):
 		self.get_logger().info('[Finished 2/4]: Histogram Created')
 		
 		# Saving and Publishing Histogram
-		timestamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S_%fZ')
+		timestamp = datetime.now(UTC).strftime('%Y%m%dT%H%M%S_%fZ')
 		histogram_path = self.histogram_dir / f'{self.histogram_file_prefix}_{timestamp}.npz'
 		save_prize_histogram(grid, histogram_path)
 		self._publish_histogram(grid)

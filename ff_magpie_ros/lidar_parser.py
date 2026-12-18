@@ -5,15 +5,12 @@
 import math
 import struct
 import time
-
-import serial
 from dataclasses import dataclass
 
 import rclpy
+import serial
 from rclpy.node import Node
 from sensor_msgs.msg import LaserScan
-
-
 
 # ANSI Colors
 RED		= "\033[91m"

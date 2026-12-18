@@ -2,26 +2,24 @@
 
 """ROS 2 bridge for ff-magpie-cam UDP telemetry and settings."""
 
-import os
 import csv
 import json
 import math
+import os
 import socket
 import threading
 import time
-import yaml
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
-from geometry_msgs.msg import PoseWithCovarianceStamped
 import rclpy
+import yaml
+from ament_index_python.packages import get_package_share_directory
+from geometry_msgs.msg import PoseWithCovarianceStamped
 from rclpy.node import Node
 from std_msgs.msg import String
-
-from ament_index_python.packages import get_package_share_directory
-
 
 # ANSI Colors
 RED		= "\033[91m"
@@ -116,7 +114,7 @@ def format_telemetry(payload: dict[str, Any]) -> str:
 	return '\n'.join(lines)
 
 
-def parse_command(line: str) -> Optional[dict[str, Any]]:
+def parse_command(line: str) -> dict[str, Any] | None:
 	"""Convert a text command into an ff-magpie-cam UDP payload."""
 	parts = line.strip().split(maxsplit=1)
 	if not parts:
@@ -152,22 +150,16 @@ def parse_command(line: str) -> Optional[dict[str, Any]]:
 	return None
 
 
-def save_tracked_detections(
-	dataset: dict[int, TrackedDetections],
-	output_dir: str,
-	file_prefix: str,
-) -> Path:
+def save_tracked_detections(dataset: dict[int, TrackedDetections], output_dir: Path, file_prefix: str) -> Path:
 	"""Write tracked detections to a timestamped CSV in the configured directory."""
-	if not output_dir.strip():
-		raise ValueError('output_dir must not be empty')
+	# if not output_dir.strip():
+	# 	raise ValueError('output_dir must not be empty')
 	if not file_prefix.strip() or Path(file_prefix).name != file_prefix:
 		raise ValueError('file_prefix must be a non-empty filename prefix')
 
-	directory = Path(output_dir).expanduser()
-	directory.mkdir(parents=True, exist_ok=True)
-	timestamp = datetime.now(timezone.utc)
+	timestamp = datetime.now(UTC)
 	filename = f'{file_prefix}_{timestamp.strftime("%Y%m%dT%H%M%S_%fZ")}.csv'
-	csv_path = directory / filename
+	csv_path = output_dir / filename
 
 	with csv_path.open('w', newline='', encoding='utf-8') as csv_file:
 		writer = csv.DictWriter(csv_file, fieldnames=TRACKED_DETECTION_CSV_FIELDS)
@@ -239,8 +231,11 @@ class VisionBridge(Node):
 		target_ip = str(self.get_parameter('target_ip').get_parameter_value().string_value)
 
 		# Getting Dataset Storage Parameters as properties
-		self.csv_output_dir  = str(self.get_parameter('output_dir' ).get_parameter_value().string_value).replace("<LOCATION>", location_dir)
-		self.csv_file_prefix = str(self.get_parameter('file_prefix').get_parameter_value().string_value).replace("<LOCATION>", location_dir)
+		self.csv_output_dir  = Path(str(self.get_parameter('output_dir').value).replace("<LOCATION>", location_dir)).expanduser()
+		self.csv_file_prefix = str(self.get_parameter('file_prefix').get_parameter_value().string_value)
+
+		# Create directory if they're missing
+		self.csv_output_dir.mkdir(parents=True, exist_ok=True)
 
 		# Getting ROS COmmunication Parameters as strings
 		# camera_data_topic 	 :str = str(self.get_parameter('camera_data_topic').get_parameter_value().string_value)
@@ -249,14 +244,14 @@ class VisionBridge(Node):
 		slam_pose_topic		 :str = str(self.get_parameter('slam_pose_topic').get_parameter_value().string_value)
 
 		# Other properties
-		self.camera_address: Optional[tuple[str, int]] = ((target_ip, self.command_port) if target_ip else None)
+		self.camera_address: tuple[str, int] | None = ((target_ip, self.command_port) if target_ip else None)
 		self.paused: bool = False
 		self.stop_event = threading.Event()
 		self.payload_lock = threading.Lock()
 		self.pending_payloads: list[tuple[dict[str, Any], str, int]] = []
 		self.dataset: dict[int, TrackedDetections] = {}
-		self.robot_pose: Optional[tuple[float, float, float]] = None
-		self.robot_pose_frame: Optional[str] = None
+		self.robot_pose: tuple[float, float, float] | None = None
+		self.robot_pose_frame: str | None = None
 
 		# Storage Properties
 		self.telemetry_packets_received = 0
@@ -335,7 +330,7 @@ class VisionBridge(Node):
 				# Getting Address
 				try:
 					data, address = receive_socket.recvfrom(65535)
-				except socket.timeout:
+				except TimeoutError:
 					continue
 				except OSError as error:
 					if self.stop_event.is_set():
@@ -418,7 +413,7 @@ class VisionBridge(Node):
 			except (KeyError, TypeError, ValueError) as error:
 				self.detections_rejected_invalid += 1
 				self._warn_throttled(
-					f'invalid_detection',
+					'invalid_detection',
 					f'Skipping invalid telemetry detection: {error}',
 				)
 				continue
@@ -432,7 +427,7 @@ class VisionBridge(Node):
 			# Create new dateset entry if ID is unique
 			stored = self.dataset.get(detection_id)
 			if stored is None:
-				first_seen = datetime.now(timezone.utc)
+				first_seen = datetime.now(UTC)
 				stored = TrackedDetections(
 					id=detection_id,
 					first_seen=first_seen,
@@ -450,7 +445,7 @@ class VisionBridge(Node):
 						f'from {stored.frame_id} to {self.robot_pose_frame}',
 					)
 					continue
-				stored.last_seen = datetime.now(timezone.utc)
+				stored.last_seen = datetime.now(UTC)
 
 			stored_count += 1
 
@@ -643,13 +638,13 @@ class VisionBridge(Node):
 			f'frame_mm:{self.detections_rejected_frame_mismatch})'
 		)
 
-	def _save_current_dataset(self) -> Optional[Path]:
+	def _save_current_dataset(self) -> Path | None:
 		"""Save tracked detections to CSV if storage parameters are configured."""
-		if not self.csv_output_dir.strip() or not self.csv_file_prefix.strip():
-			self.get_logger().warning(
-				'Skipping CSV save: output_dir or file_prefix parameter is empty.'
-			)
-			return None
+		# if not self.csv_output_dir.strip() or not self.csv_file_prefix.strip():
+		# 	self.get_logger().warning(
+		# 		'Skipping CSV save: output_dir or file_prefix parameter is empty.'
+		# 	)
+		# 	return None
 
 		if self.dataset:
 			self.get_logger().info(
@@ -678,18 +673,12 @@ class VisionBridge(Node):
 				'warnings for per-detection validation details.'
 			)
 
-		csv_path = save_tracked_detections(
-			self.dataset,
-			self.csv_output_dir,
-			self.csv_file_prefix,
-		)
-		self.get_logger().info(
-			f'Saved {len(self.dataset)} tracked detection IDs to {csv_path}'
-		)
+		csv_path = save_tracked_detections(self.dataset, self.csv_output_dir, self.csv_file_prefix)
+		self.get_logger().info(f'Saved {len(self.dataset)} tracked detection IDs to {csv_path}')
 		return csv_path
 
 
-def main(args: Optional[list[str]] = None) -> None:
+def main(args: list[str] | None = None) -> None:
 	rclpy.init(args=args)
 	node = VisionBridge()
 	try:

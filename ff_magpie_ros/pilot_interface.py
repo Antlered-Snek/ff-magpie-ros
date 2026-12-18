@@ -7,11 +7,9 @@ import sys
 import termios
 import tty
 
-from geometry_msgs.msg import Twist
-
 import rclpy
+from geometry_msgs.msg import Twist
 from rclpy.node import Node
-
 from std_msgs.msg import Int8MultiArray
 
 

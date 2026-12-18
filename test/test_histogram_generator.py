@@ -13,24 +13,22 @@
 # limitations under the License.
 
 import csv
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
+import numpy as np
+import pytest
+from nav_msgs.msg import OccupancyGrid
+
 from ff_magpie_ros.histogram_generator import (
-    build_prize_histogram,
-    HistogramGenerator,
     DetectionRecord,
+    HistogramGenerator,
+    build_prize_histogram,
     merge_close_detections,
 )
 from ff_magpie_ros.vision_bridge import TRACKED_DETECTION_CSV_FIELDS
-
-from nav_msgs.msg import OccupancyGrid
-
-import numpy as np
-
-import pytest
 
 
 def make_record(
@@ -55,7 +53,7 @@ def make_record(
 
 
 def test_close_sites_merge_weighted_and_keep_oldest_id() -> None:
-    first_seen = datetime(2026, 11, 25, tzinfo=timezone.utc)
+    first_seen = datetime(2026, 11, 25, tzinfo=UTC)
     records = [
         make_record(9, 0.0, 0.0, 0.5, first_seen, observation_count=2),
         make_record(
@@ -78,7 +76,7 @@ def test_close_sites_merge_weighted_and_keep_oldest_id() -> None:
 
 
 def test_proximity_groups_do_not_chain_beyond_tolerance() -> None:
-    first_seen = datetime(2026, 11, 25, tzinfo=timezone.utc)
+    first_seen = datetime(2026, 11, 25, tzinfo=UTC)
     records = [
         make_record(1, 0.00, 0.0, 0.8, first_seen),
         make_record(2, 0.01, 0.0, 0.8, first_seen + timedelta(seconds=1)),
@@ -92,7 +90,7 @@ def test_proximity_groups_do_not_chain_beyond_tolerance() -> None:
 
 
 def test_prize_histogram_is_smoothed_normalized_and_frame_anchored() -> None:
-    timestamp = datetime(2026, 11, 25, tzinfo=timezone.utc)
+    timestamp = datetime(2026, 11, 25, tzinfo=UTC)
     grid = build_prize_histogram(
         [
             make_record(1, 1.0, 2.0, 0.75, timestamp),
@@ -118,7 +116,7 @@ def test_process_command_merges_new_csvs_and_publishes_once(
     tracked_dir = tmp_path / 'tracked'
     filtered_dir = tmp_path / 'filtered'
     tracked_dir.mkdir()
-    timestamp = datetime(2026, 11, 25, tzinfo=timezone.utc)
+    timestamp = datetime(2026, 11, 25, tzinfo=UTC)
     tracked_csv = tracked_dir / 'tracked_detections_run_001.csv'
     rows = [
         {
@@ -174,11 +172,7 @@ def test_process_command_merges_new_csvs_and_publishes_once(
     node.histogram_resolution_m = 0.1
     node.gaussian_sigma_m = 0.1
     node.max_histogram_cells = 100_000
-    setattr(
-        node,
-        'histogram_publisher',
-        SimpleNamespace(publish=published_messages.append),
-    )
+    node.histogram_publisher = SimpleNamespace(publish=published_messages.append)
     logger = SimpleNamespace(info=lambda message: None)
     monkeypatch.setattr(HistogramGenerator, 'get_logger', lambda self: logger)
     monkeypatch.setattr(

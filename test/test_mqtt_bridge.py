@@ -3,15 +3,14 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+from std_msgs.msg import String
+
 from ff_magpie_ros.mqtt_bridge import (
     MQTTBridge,
     _json_safe,
     _parse_subscription,
 )
-
-import pytest
-
-from std_msgs.msg import String
 
 
 def test_parse_subscription() -> None:

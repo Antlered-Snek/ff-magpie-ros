@@ -2,11 +2,12 @@
 
 # Modules
 	# Launch
-from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, DeclareBooleanLaunchArgument
+from launch.actions import DeclareBooleanLaunchArgument, DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
+
+from launch import LaunchDescription
 
 
 def get_serial_arguments() -> list:
