@@ -78,50 +78,9 @@ def launch_maixcam_ssh(context: Any, camera_action: Any) -> list[Any]:
 	]
 
 
-def load_storage_parameter_overrides(mission_file: Path) -> dict[str, dict[str, dict[str, str]]]:
-	"""Resolve dataset directories from the mission's location."""
-	location = load_location_name(mission_file)
-	data_dir = Path.home() / '.ros' / 'ff_magpie' / location
-	tracked_dir = str(data_dir / 'dataset_tracked')
-	return {
-		'vision_bridge': {
-			'ros__parameters': {
-				'output_dir': tracked_dir,
-			},
-		},
-		'histogram_generator': {
-			'ros__parameters': {
-				'tracked_dir': tracked_dir,
-				'filtered_dir': str(data_dir / 'dataset_filtered'),
-				'histogram_dir': str(data_dir / 'dataset_histogram'),
-			},
-		},
-	}
-
-
 def load_location_name(mission_file: Path) -> str:
 	"""Load and validate the single-directory mission location name."""
 	with mission_file.expanduser().open(encoding='utf-8') as config_file:
 		mission = yaml.safe_load(config_file)
-
-	location = mission.get('location') if isinstance(mission, dict) else None
-	if (
-		not isinstance(location, str)
-		or not location.strip()
-		or location != location.strip()
-		or location in {'.', '..'}
-		or '/' in location
-		or '\\' in location
-	):
-		raise ValueError(
-			f'{mission_file} must define location as a single '
-			'directory name'
-		)
-	return location
-
-
-def load_mapping_map_path(mission_file: Path) -> Path:
-	"""Return the map YAML path for this mission's location."""
-	location = load_location_name(mission_file)
-	data_dir = Path.home() / '.ros' / 'ff_magpie' / location
-	return data_dir / 'map' / 'map'
+	location_dir	= mission.get('location_dir')
+	return location_dir

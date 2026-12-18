@@ -1,6 +1,6 @@
 """Launch the LiDAR parser and RViz configured to display its scan."""
 
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, ExecuteProcess
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
@@ -70,9 +70,32 @@ def get_lidar_test_nodes() -> list:
 	return [lidar_parser, slam_toolbox, rviz]
 
 
+def get_lidar_test_scripts() -> list:
+	
+	static_tf_publish = ExecuteProcess(
+		cmd=[
+			'ros2', 'run', 'tf2_ros', 'static_transform_publisher',
+			'--x','0', '--y','0', '--z','0', '--roll','0', '--pitch','0', '--yaw','0',
+			'--frame-id','base_link', '--child-frame-id','laser_frame',
+		],
+		# output='screen',
+	)
+	dynamic_tf_publish = ExecuteProcess(
+		cmd=[
+			'ros2', 'run', 'tf2_ros', 'static_transform_publisher',
+			'--x','0', '--y','0', '--z','0', '--roll','0', '--pitch','0', '--yaw','0',
+			'--frame-id','odom', '--child-frame-id','base_link',
+		],
+		# output='screen',
+	)
+
+	return [*static_tf_publish, dynamic_tf_publish]
+
+
 def generate_launch_description() -> LaunchDescription:
 	"""Compose arguments and nodes."""
 	return LaunchDescription([
 		*get_lidar_test_arguments(),
 		*get_lidar_test_nodes(),
+		*get_lidar_test_scripts(),
 	])

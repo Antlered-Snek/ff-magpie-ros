@@ -1,6 +1,7 @@
 """Launch manual mapping with serial odometry and save the final map."""
 
 # Modules
+from datetime import UTC, datetime
 from pathlib import Path
 
 from launch.actions import (
@@ -22,7 +23,7 @@ from launch_ros.substitutions import FindPackageShare
 from launch import LaunchDescription
 
 # Scripts
-from scripts.launch_helpers import load_mapping_map_path
+from scripts.launch_helpers import load_location_name
 
 
 def get_mapping_arguments() -> list:
@@ -72,6 +73,7 @@ def get_mapping_arguments() -> list:
 def get_mapping_nodes() -> list:
 	"""Create and return standard ROS 2 nodes"""
 	params_file		 = LaunchConfiguration('params_file')
+	mission_file	 = LaunchConfiguration('mission_file')
 	ekf_file		 = LaunchConfiguration('ekf_file')
 	slam_launch_file = LaunchConfiguration('slam_launch_file')
 	slam_params_file = LaunchConfiguration('slam_params_file')
@@ -84,7 +86,7 @@ def get_mapping_nodes() -> list:
 		name='pilot_interface',
 		output='screen',
 		emulate_tty=True,
-		parameters=[params_file],
+		parameters=[params_file, {'mission_file': mission_file}],
 	)
 	serial_bridge = Node(
 		package='ff_magpie_ros',
@@ -126,28 +128,9 @@ def get_mapping_nodes() -> list:
 	return [pilot_interface, serial_bridge, lidar_parser, ekf_node, slam_toolbox, rviz]
 
 
-def get_mapping_scripts(context) -> list:
-	"""Run shell commands"""
-	mission_file	= Path(LaunchConfiguration('mission_file').perform(context))
-	map_path		= load_mapping_map_path(mission_file).expanduser()
-	map_path.parent.mkdir(parents=True, exist_ok=True)
-
-
-	map_saver_process = ExecuteProcess(
-		cmd=[
-			'ros2', 'run', 'nav2_map_server', 'map_saver_cli',
-			'-f', str(map_path),
-		],
-		output='screen',
-	)
-	save_map_on_shutdown = RegisterEventHandler(OnShutdown(on_shutdown=[map_saver_process]))
-	return [save_map_on_shutdown]
-
-
 def generate_launch_description() -> LaunchDescription:
 	"""Compose full LaunchDescription"""
 	return LaunchDescription([
 		*get_mapping_arguments(),
 		*get_mapping_nodes(),
-		OpaqueFunction(function=get_mapping_scripts),
 	])

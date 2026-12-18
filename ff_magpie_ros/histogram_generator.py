@@ -340,7 +340,7 @@ class HistogramGenerator(Node):
 
 	def __init__(self) -> None:
 		super().__init__('histogram_generator')
-		self.declare_parameter('mission_file', 'config/mission.yaml')
+		self.declare_parameter('mission_file', '')
 		
 		# Declaring Histogram Parameters
 		self.declare_parameter('tolerance_m', 0.02)
@@ -361,9 +361,7 @@ class HistogramGenerator(Node):
 		self.declare_parameter('histogram_topic', '/histogram_generator/prize_grid')
 
 		# Getting Mission Location Directory
-		pkg_share = get_package_share_directory('ff_magpie_ros')
-		rel_path = str(self.get_parameter('mission_file').value)
-		mission_file_path = os.path.join(pkg_share, rel_path)
+		mission_file_path = Path(str(self.get_parameter('mission_file').value)).expanduser()
 		with open(mission_file_path, 'r') as f:
 			mission_file = yaml.full_load(f)
 		location_dir: str = mission_file.get('location_dir')
