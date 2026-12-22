@@ -21,7 +21,7 @@ slam_toolbox:
     throttle_scans: 1
     transform_publish_period: 0.05
     map_update_interval: 5.0
-    resolution: 0.08
+    resolution: 0.10
     restamp_tf: false
     min_laser_range: 0.02
     max_laser_range: 12.0

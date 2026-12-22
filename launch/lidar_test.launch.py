@@ -89,7 +89,7 @@ def get_lidar_test_scripts() -> list:
 		# output='screen',
 	)
 
-	return [*static_tf_publish, dynamic_tf_publish]
+	return [static_tf_publish, dynamic_tf_publish]
 
 
 def generate_launch_description() -> LaunchDescription:

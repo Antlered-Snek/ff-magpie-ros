@@ -8,25 +8,19 @@ import yaml
 config_directory = Path(__file__).resolve().parents[1] / 'config'
 with (config_directory / 'mission.yaml').open(encoding='utf-8') as mission_file:
     mission = yaml.safe_load(mission_file)
-file_directory = (
-    Path.home()
-    / '.ros'
-    / 'ff_magpie'
-    / mission['location']
-    / 'dataset_histogram'
-)
+file_directory = (Path.home() / '.ros' / 'ff_magpie' / mission['location'] / 'dataset_histogram')
 file_name = 'detection_prize_histogram_20261201T070705_937661Z.npz'
 data = np.load(file_directory / file_name)
 
 # 2. Extract the 2D density grid and scalar metadata (.item() extracts 0D scalars)
-density = data['density']  # Shape: (14, 44) -> (rows/Y, cols/X)
+density = data['density']
 origin_x = float(data['origin_x'].item())
 origin_y = float(data['origin_y'].item())
 resolution = float(data['resolution'].item())
 frame_id = str(data['frame_id'].item())
 
 # 3. Reconstruct real-world X and Y axis coordinates from origin & resolution
-rows, cols = density.shape  # rows = 14 (Y), cols = 44 (X)
+rows, cols = density.shape	# Shape: (rows/y, cols/x)
 x_coords = origin_x + np.arange(cols) * resolution
 y_coords = origin_y + np.arange(rows) * resolution
 

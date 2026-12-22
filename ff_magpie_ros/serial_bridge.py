@@ -147,12 +147,8 @@ class SerialBridge(Node):
 		self._magnet:	bool = False
 		self.printing_serial = bool(self.get_parameter('printing_serial').value)
 
-		self._odometry_publisher = self.create_publisher(
-			Odometry, self.odometry_topic, 10
-		)
-		self._battery_publisher = self.create_publisher(
-			Float32MultiArray, self.battery_topic, 10
-		)
+		self._odometry_publisher = self.create_publisher(Odometry, self.odometry_topic, 10)
+		self._battery_publisher	 = self.create_publisher(Float32MultiArray, self.battery_topic, 10)
 		self.create_subscription(Twist,				self.cmd_vel_topic, self._cmd_vel_callback, 10)
 		self.create_subscription(Int8MultiArray,	self.grabber_topic, self._grabber_callback, 10)
 		self.create_timer(write_period, self._serial_loop)
