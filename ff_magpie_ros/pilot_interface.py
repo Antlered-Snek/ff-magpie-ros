@@ -54,13 +54,15 @@ def is_slam_mapping() -> bool:
 	return slam_is_active
 
 
-def save_maps(map_dir: Path) -> None:
+def save_maps(map_dir: Path, slam_map_name: str, nav2_map_name: str) -> None:
 	"""Saving SLAM and Nav2 Maps into Map Directory"""
 	
 	# File path names
 	timestamp		= datetime.now(UTC).strftime('%Y%m%dT%H%M%S_%fZ')
-	slam_map_path	= map_dir / f"slam_map_{timestamp}"
-	nav2_map_path	= map_dir / f"nav2_map_{timestamp}"
+	# slam_map_path	= map_dir / f"slam_map_{timestamp}"
+	# nav2_map_path	= map_dir / f"nav2_map_{timestamp}"
+	slam_map_path	= map_dir / f"{slam_map_name}_{timestamp}"
+	nav2_map_path	= map_dir / f"{nav2_map_name}_{timestamp}"
 
 	# Running commands
 	try:
@@ -85,6 +87,11 @@ class PilotInterface(Node):
 		super().__init__('pilot_interface')
 		self.declare_parameter('mission_file', '')
 
+		# Declaring SLAM and NAV2 Parameters
+		self.declare_parameter('map_path', '')
+		self.declare_parameter('slam_map_name', '')
+		self.declare_parameter('nav2_map_name', '')
+
 		# Declaring ROS Communication Parameters
 		self.declare_parameter('cmd_vel_topic', '')
 		self.declare_parameter('grabber_topic', '')
@@ -99,7 +106,11 @@ class PilotInterface(Node):
 		with open(mission_file_path, 'r') as f:
 			mission_file = yaml.full_load(f)
 		location_dir: str  = mission_file.get('location_dir')
-		self.map_dir: Path = Path(location_dir).expanduser() / 'map'
+
+		# Getting SLAM and NAV2 Parameters
+		self.map_dir: Path = Path(str(self.get_parameter('map_path').value).replace("<LOCATION>", location_dir)).expanduser()
+		self.slam_map_name: str = str(self.get_parameter('slam_map_name').value)
+		self.nav2_map_name: str = str(self.get_parameter('nav2_map_name').value)
 		
 
 		cmd_vel_topic:	str = str(self.get_parameter('cmd_vel_topic').value)
@@ -134,7 +145,7 @@ class PilotInterface(Node):
 
 	def _save_maps(self) -> None:
 		self.get_logger().info("Saving SLAM and Nav2 maps...")
-		save_maps(self.map_dir)
+		save_maps(self.map_dir, self.slam_map_name, self.nav2_map_name)
 		self.get_logger().info(f"Finished saving maps to {self.map_dir}")
 
 	def _poll_keyboard(self) -> None:

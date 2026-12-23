@@ -37,6 +37,9 @@ serial_bridge:
 
 pilot_interface:
   ros__parameters:
+    map_path: <LOCATION>/map
+    slam_map_name: slam_map
+    nav2_map_name: nav2_map
     cmd_vel_topic: /cmd_vel
     grabber_topic: /grabber/command
     linear_speed_ms: 0.5
@@ -76,8 +79,16 @@ mqtt_bridge:
 mission_planner:
   ros__parameters:
     # tolerance_m: 0.1
+    map_path: <LOCATION>/map
+    slam_map_name: slam_map
+    nav2_map_name: nav2_map
     slam_pose_topic: /slam_toolbox/pose
     observation_stride: 10
     camera_range_min_m: 0.05
     camera_range_max_m: 0.40
     camera_fov_deg: 60.0
+    roi_limits_m:
+      min_x: 0
+      max_x: 0
+      min_y: 0
+      max_y: 0
