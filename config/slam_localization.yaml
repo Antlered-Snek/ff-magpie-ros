@@ -13,7 +13,7 @@ slam_toolbox:
     scan_topic: /scan
     use_map_saver: false
     mode: localization
-    map_file_name: ''
+    map_file_name: ~/.ros/ff_magpie/test-room/map/slam_map
     map_start_pose: [0.0, 0.0, 0.0]
     map_start_at_dock: false
 

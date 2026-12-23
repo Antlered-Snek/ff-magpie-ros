@@ -36,6 +36,7 @@ setup(
             'mqtt_bridge = ff_magpie_ros.mqtt_bridge:main',
             'serial_bridge = ff_magpie_ros.serial_bridge:main',
             'pilot_interface = ff_magpie_ros.pilot_interface:main',
+            'mission_planner = ff_magpie_ros.mission_planner:main',
         ],
     },
 )

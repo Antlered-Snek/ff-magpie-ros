@@ -78,15 +78,28 @@ mqtt_bridge:
 
 mission_planner:
   ros__parameters:
-    # tolerance_m: 0.1
     map_path: <LOCATION>/map
     slam_map_name: slam_map
-    nav2_map_name: nav2_map
     slam_pose_topic: /slam_toolbox/pose
+    reward_topic: /histogram_generator/prize_grid
+    command_topic: /mission_planner/command
+    status_topic: /mission_planner/status
+    waypoints_topic: /mission_planner/waypoints
+    navigate_action_name: /navigate_to_pose
+    map_frame_id: map
+    rover_radius_m: 0.20
     observation_stride: 10
+    map_resolution_m: 0.10
     camera_range_min_m: 0.05
     camera_range_max_m: 0.40
     camera_fov_deg: 60.0
+    obstacle_threshold: 50
+    treat_unknown_as_blocked: true
+    allow_diagonal: true
+    headings_deg: [0, 45, 90, 135, 180, 225, 270, 315]
+    max_waypoints: 50
+    min_marginal_gain: 0.000001
+    action_wait_timeout_sec: 2.0
     roi_limits_m:
       min_x: 0
       max_x: 0
