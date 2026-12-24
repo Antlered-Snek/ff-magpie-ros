@@ -71,7 +71,6 @@ def get_mapping_arguments() -> list:
 def get_mapping_nodes() -> list:
 	"""Create and return standard ROS 2 nodes"""
 	params_file		 = LaunchConfiguration('params_file')
-	mission_file	 = LaunchConfiguration('mission_file')
 	ekf_file		 = LaunchConfiguration('ekf_file')
 	slam_launch_file = LaunchConfiguration('slam_launch_file')
 	slam_params_file = LaunchConfiguration('slam_params_file')

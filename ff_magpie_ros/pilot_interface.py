@@ -10,6 +10,9 @@ import threading
 import tty
 from datetime import UTC, datetime
 from pathlib import Path
+from yaspin import yaspin
+from yaspin.spinners import Spinners
+
 
 import rclpy
 import yaml
@@ -54,6 +57,7 @@ def is_slam_mapping() -> bool:
 	return slam_is_active
 
 
+@yaspin(spinner=Spinners.dots, text=f"Saving {GREEN}Occupancy{RESET} and {GREEN}Serialized{RESET} maps...", timer=True)
 def save_maps(map_dir: Path, slam_map_name: str, nav2_map_name: str) -> None:
 	"""Saving SLAM and Nav2 Maps into Map Directory"""
 	
@@ -85,7 +89,8 @@ class PilotInterface(Node):
 	def __init__(self) -> None:
 		"""Create publishers and start polling the terminal."""
 		super().__init__('pilot_interface')
-		self.declare_parameter('mission_file', '')
+		self.declare_parameter('mission_file_pkgshare_relative', 'config/mission.yaml')
+		# self.declare_parameter('mission_file', '')
 
 		# Declaring SLAM and NAV2 Parameters
 		self.declare_parameter('map_path', '')
@@ -102,7 +107,10 @@ class PilotInterface(Node):
 		self.declare_parameter('key_poll_period', 0.02)
 
 		# Getting Mission Location Directory
-		mission_file_path = Path(str(self.get_parameter('mission_file').value)).expanduser()
+		# mission_file_path = Path(str(self.get_parameter('mission_file').value)).expanduser()
+		pkg_share: Path		= Path(get_package_share_directory('ff_magpie_ros')).expanduser()
+		mission_file_path	= pkg_share / str(self.get_parameter('mission_file_pkgshare_relative').value)
+		self.get_logger().info(f"Parameter file from {mission_file_path} loaded")
 		with open(mission_file_path, 'r') as f:
 			mission_file = yaml.full_load(f)
 		location_dir: str  = mission_file.get('location_dir')
@@ -144,9 +152,9 @@ class PilotInterface(Node):
 		self.map_dir.mkdir(parents=True, exist_ok=True)
 
 	def _save_maps(self) -> None:
-		self.get_logger().info("Saving SLAM and Nav2 maps...")
+		# self.get_logger().info("Saving SLAM and Nav2 maps...")
 		save_maps(self.map_dir, self.slam_map_name, self.nav2_map_name)
-		self.get_logger().info(f"Finished saving maps to {self.map_dir}")
+		self.get_logger().info(f"Finished saving maps to {BLUE}{self.map_dir}{RESET}\n")
 
 	def _poll_keyboard(self) -> None:
 		movement_key_pressed: bool = False
@@ -165,6 +173,7 @@ class PilotInterface(Node):
 				if is_slam_mapping():
 					threading.Thread(target=self._save_maps, daemon=True).start()
 					continue
+				else:	self.get_logger().info("No SLAM Mapping detected.")
 
 			# Velocity Inputs
 			linear, angular = velocity_for_key(key, self.linear_speed, self.angular_speed)

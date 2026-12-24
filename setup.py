@@ -17,7 +17,7 @@ setup(
         ('share/' + package_name + '/scripts', glob('scripts/*.py')),
     ],
     package_data={'': ['py.typed']},
-    install_requires=['setuptools', 'plotly', 'scipy', 'paho-mqtt', 'pyyaml'],
+    install_requires=['setuptools', 'plotly', 'scipy', 'paho-mqtt', 'pyyaml', 'yaspin'],
     zip_safe=True,
     maintainer='Antlered-Snek',
     maintainer_email='devinhew01@gmail.com',

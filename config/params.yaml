@@ -37,6 +37,7 @@ serial_bridge:
 
 pilot_interface:
   ros__parameters:
+    mission_file_pkgshare_relative: config/mission.yaml
     map_path: <LOCATION>/map
     slam_map_name: slam_map
     nav2_map_name: nav2_map
