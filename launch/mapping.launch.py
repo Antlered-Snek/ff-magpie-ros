@@ -85,6 +85,17 @@ def get_mapping_nodes() -> list:
 		output='screen',
 		parameters=[params_file],
 	)
+	static_laser_tf = Node(
+		package='tf2_ros',
+		executable='static_transform_publisher',
+		name='static_laser_tf',
+		output='screen',
+		arguments=[
+			'--x', '0', '--y', '0', '--z', '0',
+			'--roll', '0', '--pitch', '0', '--yaw', '0',
+			'--frame-id', 'base_link', '--child-frame-id', 'laser_frame',
+		],
+	)
 	map_saver = Node(
 		package='ff_magpie_ros',
 		executable='map_saver',
@@ -122,7 +133,7 @@ def get_mapping_nodes() -> list:
 		condition=IfCondition(use_rviz),
 	)
 
-	return [serial_bridge, map_saver, lidar_parser, ekf_node, slam_toolbox, rviz]
+	return [serial_bridge, static_laser_tf, map_saver, lidar_parser, ekf_node, slam_toolbox, rviz]
 
 
 def generate_launch_description() -> LaunchDescription:
