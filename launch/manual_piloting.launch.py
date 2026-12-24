@@ -1,4 +1,7 @@
-"""Launch the manual-piloting control and localization nodes."""
+"""
+Launch the manual-piloting control and localization nodes
+Meant to be paired with pilot_interface_bringup.launch
+"""
 
 # Modules
 	# Launch
@@ -33,14 +36,6 @@ def get_manual_piloting_nodes() -> list:
 	params_file		= LaunchConfiguration('params_file')
 	ekf_file		= LaunchConfiguration('ekf_file')
 
-	pilot_interface = Node(
-		package='ff_magpie_ros',
-		executable='pilot_interface',
-		name='pilot_interface',
-		output='screen',
-		emulate_tty=True,
-		parameters=[params_file],
-	)
 	serial_bridge = Node(
 		package='ff_magpie_ros',
 		executable='serial_bridge',
@@ -56,7 +51,7 @@ def get_manual_piloting_nodes() -> list:
 		parameters=[ekf_file],
 	)
 
-	return [pilot_interface, serial_bridge, ekf_node]
+	return [serial_bridge, ekf_node]
 
 
 

@@ -1,4 +1,7 @@
-"""Launch manual mapping with serial odometry and save the final map."""
+"""
+Launch manual mapping with serial odometry
+Meant to be paired with pilot_interface_bringup.launch
+"""
 
 # Modules
 from datetime import UTC, datetime
@@ -36,11 +39,6 @@ def get_mapping_arguments() -> list:
 		default_value=PathJoinSubstitution([package_share, 'config', 'params.yaml']),
 		description='Path to the ROS parameter file.',
 	)
-	mission_file = DeclareLaunchArgument(
-		'mission_file',
-		default_value=PathJoinSubstitution([package_share, 'config', 'mission.yaml']),
-		description='Mission file containing the map location name.',
-	)
 	ekf_file = DeclareLaunchArgument(
 		'ekf_file',
 		default_value=PathJoinSubstitution([package_share, 'config', 'ekf.yaml']),
@@ -67,7 +65,7 @@ def get_mapping_arguments() -> list:
 		description='Boolean for launching with RViZ or not. Default is False'
 	)
 
-	return [params_file, mission_file, ekf_file, slam_launch_file, slam_params_file, rviz_config_file, use_rviz]
+	return [params_file, ekf_file, slam_launch_file, slam_params_file, rviz_config_file, use_rviz]
 
 
 def get_mapping_nodes() -> list:
@@ -80,14 +78,7 @@ def get_mapping_nodes() -> list:
 	rviz_config_file = LaunchConfiguration('rviz_config_file')
 	use_rviz		 = LaunchConfiguration('use_rviz')
 
-	pilot_interface = Node(
-		package='ff_magpie_ros',
-		executable='pilot_interface',
-		name='pilot_interface',
-		output='screen',
-		emulate_tty=True,
-		parameters=[params_file, {'mission_file': mission_file}],
-	)
+	
 	serial_bridge = Node(
 		package='ff_magpie_ros',
 		executable='serial_bridge',
@@ -125,7 +116,7 @@ def get_mapping_nodes() -> list:
 		condition=IfCondition(use_rviz),
 	)
 
-	return [pilot_interface, serial_bridge, lidar_parser, ekf_node, slam_toolbox, rviz]
+	return [serial_bridge, lidar_parser, ekf_node, slam_toolbox, rviz]
 
 
 def generate_launch_description() -> LaunchDescription:
