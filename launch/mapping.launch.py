@@ -136,9 +136,22 @@ def get_mapping_nodes() -> list:
 	return [serial_bridge, static_laser_tf, map_saver, lidar_parser, ekf_node, slam_toolbox, rviz]
 
 
+def get_mapping_scripts() -> list:
+	ekf_start = ExecuteProcess(
+		cmd=[
+			'bash', '-c',
+			'until ros2 lifecycle set /ekf_filter_node configure; do sleep 0.5; done && '
+			'ros2 lifecycle set /ekf_filter_node activate'
+		],
+		output='screen',
+	)
+	return [ekf_start]
+
+
 def generate_launch_description() -> LaunchDescription:
 	"""Compose full LaunchDescription"""
 	return LaunchDescription([
 		*get_mapping_arguments(),
 		*get_mapping_nodes(),
+		*get_mapping_scripts(),
 	])
