@@ -82,14 +82,14 @@ def get_mapping_nodes() -> list:
 		package='ff_magpie_ros',
 		executable='serial_bridge',
 		name='serial_bridge',
-		output='screen',
+		# output='screen',
 		parameters=[params_file],
 	)
 	static_laser_tf = Node(
 		package='tf2_ros',
 		executable='static_transform_publisher',
 		name='static_laser_tf',
-		output='screen',
+		# output='screen',
 		arguments=[
 			'--x', '0', '--y', '0', '--z', '0',
 			'--roll', '0', '--pitch', '0', '--yaw', '0',
@@ -107,7 +107,7 @@ def get_mapping_nodes() -> list:
 		package='ff_magpie_ros',
 		executable='lidar_parser',
 		name='lidar_parser',
-		output='screen',
+		# output='screen',
 		parameters=[params_file],
 	)
 	ekf_node = Node(
@@ -128,7 +128,7 @@ def get_mapping_nodes() -> list:
 		package='rviz2',
 		executable='rviz2',
 		name='rviz2',
-		output='screen',
+		# output='screen',
 		arguments=['-d', rviz_config_file],
 		condition=IfCondition(use_rviz),
 	)

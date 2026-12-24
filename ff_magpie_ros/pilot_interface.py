@@ -131,8 +131,6 @@ class PilotInterface(Node):
 				if key == 'm':
 					if is_slam_mapping():
 						self._map_save_publisher.publish(Empty())
-					else:
-						self.get_logger().info("No SLAM Mapping detected.")
 					continue
 
 				# Velocity Inputs
