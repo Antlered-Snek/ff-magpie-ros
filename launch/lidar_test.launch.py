@@ -52,6 +52,13 @@ def get_lidar_test_nodes() -> list:
 		output='screen',
 		parameters=[LaunchConfiguration('params_file')],
 	)
+	map_saver = Node(
+		package='ff_magpie_ros',
+		executable='map_saver',
+		name='map_saver',
+		output='screen',
+		parameters=[LaunchConfiguration('params_file')],
+	)
 	slam_toolbox = IncludeLaunchDescription(
 		PythonLaunchDescriptionSource(slam_launch_file),
 		launch_arguments={
@@ -67,7 +74,7 @@ def get_lidar_test_nodes() -> list:
 		arguments=['-d', rviz_config_file],
 	)
 	
-	return [lidar_parser, slam_toolbox, rviz]
+	return [lidar_parser, map_saver, slam_toolbox, rviz]
 
 
 def get_lidar_test_scripts() -> list:

@@ -85,6 +85,13 @@ def get_mapping_nodes() -> list:
 		output='screen',
 		parameters=[params_file],
 	)
+	map_saver = Node(
+		package='ff_magpie_ros',
+		executable='map_saver',
+		name='map_saver',
+		output='screen',
+		parameters=[params_file],
+	)
 	lidar_parser = Node(
 		package='ff_magpie_ros',
 		executable='lidar_parser',
@@ -115,7 +122,7 @@ def get_mapping_nodes() -> list:
 		condition=IfCondition(use_rviz),
 	)
 
-	return [serial_bridge, lidar_parser, ekf_node, slam_toolbox, rviz]
+	return [serial_bridge, map_saver, lidar_parser, ekf_node, slam_toolbox, rviz]
 
 
 def generate_launch_description() -> LaunchDescription:

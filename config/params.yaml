@@ -37,15 +37,21 @@ serial_bridge:
 
 pilot_interface:
   ros__parameters:
+    cmd_vel_topic: /cmd_vel
+    grabber_topic: /grabber/command
+    save_map_topic: /map_saver/save
+    linear_speed_ms: 0.3
+    angular_speed_degs: 80.0
+    key_poll_period: 0.02
+    key_repeat_timeout: 0.75  # Terminal input has no key-up events, so this must exceed the initial key-repeat delay
+
+map_saver:
+  ros__parameters:
     mission_file_pkgshare_relative: config/mission.yaml
     map_path: <LOCATION>/map
     slam_map_name: slam_map
     nav2_map_name: nav2_map
-    cmd_vel_topic: /cmd_vel
-    grabber_topic: /grabber/command
-    linear_speed_ms: 0.5
-    angular_speed_degs: 60.0
-    key_poll_period: 0.02
+    save_map_topic: /map_saver/save
 
 histogram_generator:
   ros__parameters:

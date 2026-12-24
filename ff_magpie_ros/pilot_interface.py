@@ -6,20 +6,14 @@ import select
 import subprocess
 import sys
 import termios
-import threading
+import time
 import tty
-from datetime import UTC, datetime
-from pathlib import Path
-from yaspin import yaspin
-from yaspin.spinners import Spinners
 
 
 import rclpy
-import yaml
-from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import Twist
 from rclpy.node import Node
-from std_msgs.msg import Int8MultiArray
+from std_msgs.msg import Empty, Int8MultiArray
 
 
 # ANSI Colors
@@ -37,8 +31,8 @@ def velocity_for_key(key: str, linear_speed: float, angular_speed: float) -> tup
 	commands = {
 		'w': (linear_speed, None),
 		's': (-linear_speed, None),
-		'a': (None, angular_speed),
-		'd': (None, -angular_speed)
+		'a': (None, -angular_speed),
+		'd': (None, angular_speed)
 	}
 	return commands.get(key.lower(), (None, None))
 
@@ -57,88 +51,49 @@ def is_slam_mapping() -> bool:
 	return slam_is_active
 
 
-@yaspin(spinner=Spinners.dots, text=f"Saving {GREEN}Occupancy{RESET} and {GREEN}Serialized{RESET} maps...", timer=True)
-def save_maps(map_dir: Path, slam_map_name: str, nav2_map_name: str) -> None:
-	"""Saving SLAM and Nav2 Maps into Map Directory"""
-	
-	# File path names
-	timestamp		= datetime.now(UTC).strftime('%Y%m%dT%H%M%S_%fZ')
-	# slam_map_path	= map_dir / f"slam_map_{timestamp}"
-	# nav2_map_path	= map_dir / f"nav2_map_{timestamp}"
-	slam_map_path	= map_dir / f"{slam_map_name}_{timestamp}"
-	nav2_map_path	= map_dir / f"{nav2_map_name}_{timestamp}"
-
-	# Running commands
-	try:
-		subprocess.run([
-			'ros2', 'service', 'call', '/slam_toolbox/serialize_map',
-			'slam_toolbox/srv/SerializePoseGraph',
-			f'{{filename: "{slam_map_path}"}}',
-		], capture_output=True, check=True)
-		subprocess.run([
-			'ros2', 'run', 'nav2_map_server', 'map_saver_cli',
-			'-f', str(nav2_map_path),
-		], capture_output=True, check=True)
-	except subprocess.CalledProcessError as e:
-		print(f"Command failed with exit code {e.returncode}")
-		print("Error message:\n", e.stderr)
-
 class PilotInterface(Node):
 	"""Read WASD key presses and publish serial-bridge commands."""
 
 	def __init__(self) -> None:
 		"""Create publishers and start polling the terminal."""
 		super().__init__('pilot_interface')
-		self.declare_parameter('mission_file_pkgshare_relative', 'config/mission.yaml')
-		# self.declare_parameter('mission_file', '')
-
-		# Declaring SLAM and NAV2 Parameters
-		self.declare_parameter('map_path', '')
-		self.declare_parameter('slam_map_name', '')
-		self.declare_parameter('nav2_map_name', '')
 
 		# Declaring ROS Communication Parameters
 		self.declare_parameter('cmd_vel_topic', '')
 		self.declare_parameter('grabber_topic', '')
+		self.declare_parameter('save_map_topic', '')
 
 		# Other
 		self.declare_parameter('linear_speed_ms', 0.2)
 		self.declare_parameter('angular_speed_degs', 0.5)
 		self.declare_parameter('key_poll_period', 0.02)
-
-		# Getting Mission Location Directory
-		# mission_file_path = Path(str(self.get_parameter('mission_file').value)).expanduser()
-		pkg_share: Path		= Path(get_package_share_directory('ff_magpie_ros')).expanduser()
-		mission_file_path	= pkg_share / str(self.get_parameter('mission_file_pkgshare_relative').value)
-		self.get_logger().info(f"Parameter file from {mission_file_path} loaded")
-		with open(mission_file_path, 'r') as f:
-			mission_file = yaml.full_load(f)
-		location_dir: str  = mission_file.get('location_dir')
-
-		# Getting SLAM and NAV2 Parameters
-		self.map_dir: Path = Path(str(self.get_parameter('map_path').value).replace("<LOCATION>", location_dir)).expanduser()
-		self.slam_map_name: str = str(self.get_parameter('slam_map_name').value)
-		self.nav2_map_name: str = str(self.get_parameter('nav2_map_name').value)
-		
+		self.declare_parameter('key_repeat_timeout', 0.75)
 
 		cmd_vel_topic:	str = str(self.get_parameter('cmd_vel_topic').value)
 		grabber_topic:	str = str(self.get_parameter('grabber_topic').value)
 		self.linear_speed:	float = float(self.get_parameter('linear_speed_ms').value)
 		self.angular_speed:	float = float(self.get_parameter('angular_speed_degs').value) * math.pi / 180	# Convert to radians
 		poll_period: 		float = float(self.get_parameter('key_poll_period').value)
+		key_repeat_timeout:	float = float(self.get_parameter('key_repeat_timeout').value)
 		
 		# Check if values are valid
 		if not math.isfinite(self.linear_speed) or self.linear_speed < 0:		raise ValueError('linear_speed must be finite and non-negative')
 		if not math.isfinite(self.angular_speed) or self.angular_speed < 0:		raise ValueError('angular_speed must be finite and non-negative')
 		if not math.isfinite(poll_period) or poll_period <= 0:					raise ValueError('key_poll_period must be finite and greater than zero')
+		if not math.isfinite(key_repeat_timeout) or key_repeat_timeout <= 0:	raise ValueError('key_repeat_timeout must be finite and greater than zero')
 
 		self._linear:	 float = 0.0
 		self._angular:	 float = 0.0
 		self._servo:	  bool = False
-		self._saving_map: bool = False
+
+		# Input Timing
+		self._last_move_time:	float = 0.0
+		self._key_timeout:		float = key_repeat_timeout
+		self._last_vel_pub_time:float = 0.0
 
 		self._velocity_publisher = self.create_publisher(Twist, cmd_vel_topic, 10)
 		self._grabber_publisher	 = self.create_publisher(Int8MultiArray, grabber_topic, 10)
+		self._map_save_publisher = self.create_publisher(Empty, str(self.get_parameter('save_map_topic').value), 10)
 		self.create_timer(poll_period, self._poll_keyboard)
 		self.get_logger().info(
 			f'{BLUE}Controls:{RESET}'
@@ -148,53 +103,73 @@ class PilotInterface(Node):
 			f'   {GREEN}  M  {RESET}: {YELLOW}save maps{RESET}'
 		)
 
-		# Create directories if they're missing
-		self.map_dir.mkdir(parents=True, exist_ok=True)
-
-	def _save_maps(self) -> None:
-		# self.get_logger().info("Saving SLAM and Nav2 maps...")
-		save_maps(self.map_dir, self.slam_map_name, self.nav2_map_name)
-		self.get_logger().info(f"Finished saving maps to {BLUE}{self.map_dir}{RESET}\n")
-
 	def _poll_keyboard(self) -> None:
+		now = time.monotonic()
 		movement_key_pressed: bool = False
+		prev_linear = self._linear
+		prev_angular = self._angular
+
+		# Drain all queued bytes; keep only the latest movement state
 		while select.select([sys.stdin], [], [], 0)[0]:
-			key = os.read(sys.stdin.fileno(), 1).decode('ascii', errors='ignore')
-			
-			if not key:
+			try:
+				data = os.read(sys.stdin.fileno(), 256)
+			except BlockingIOError:
+				break
+			if not data:
 				return
-			if key == ' ':	# Spacebar
-				self._servo = not self._servo
-				grabber_message		 = Int8MultiArray()
-				grabber_message.data = [int(self._servo), 0]
-				self._grabber_publisher.publish(grabber_message)
-				continue
-			if key == 'm' and (not self._saving_map):
-				if is_slam_mapping():
-					threading.Thread(target=self._save_maps, daemon=True).start()
+
+			for b in data:
+				key = bytes([b]).decode('ascii', errors='ignore')
+				if not key:
 					continue
-				else:	self.get_logger().info("No SLAM Mapping detected.")
+				if key == ' ':	# Spacebar
+					self._servo = not self._servo
+					grabber_message = Int8MultiArray()
+					grabber_message.data = [int(self._servo), 0]
+					self._grabber_publisher.publish(grabber_message)
+					continue
+				if key == 'm':
+					if is_slam_mapping():
+						self._map_save_publisher.publish(Empty())
+					else:
+						self.get_logger().info("No SLAM Mapping detected.")
+					continue
 
-			# Velocity Inputs
-			linear, angular = velocity_for_key(key, self.linear_speed, self.angular_speed)
-			if linear is None and angular is None:		continue
-			movement_key_pressed = True
-			if linear is not None:						self._linear = linear
-			if angular is not None:						self._angular = angular
+				# Velocity Inputs
+				linear, angular = velocity_for_key(key, self.linear_speed, self.angular_speed)
+				if linear is None and angular is None:
+					continue
+				movement_key_pressed = True
+				self._last_move_time = now
+				if linear is not None:
+					self._linear = linear
+				if angular is not None:
+					self._angular = angular
+
+		if movement_key_pressed:
+			# Publish immediately if velocity changed, or on a steady keepalive cadence
+			if (
+				self._linear != prev_linear
+				or self._angular != prev_angular
+				or (now - self._last_vel_pub_time) >= 0.05
+			):
+				velocity_message = Twist()
+				velocity_message.linear.x = self._linear
+				velocity_message.angular.z = self._angular
+				self._velocity_publisher.publish(velocity_message)
+				self._last_vel_pub_time = now
+			return
+
+		# Stop only after key-repeat timeout expires
+		if (self._linear != 0.0 or self._angular != 0.0) and (now - self._last_move_time) >= self._key_timeout:
+			self._linear = 0.0
+			self._angular = 0.0
 			velocity_message = Twist()
-			velocity_message.linear.x = self._linear
-			velocity_message.angular.z = self._angular
+			velocity_message.linear.x = 0.0
+			velocity_message.angular.z = 0.0
 			self._velocity_publisher.publish(velocity_message)
-
-		# Stop
-		if not movement_key_pressed and (self._linear != 0.0 or self._angular != 0.0):
-			self._linear	= 0.0
-			self._angular	= 0.0
-			velocity_message = Twist()
-			velocity_message.linear.x	= self._linear
-			velocity_message.angular.z	= self._angular
-			self._velocity_publisher.publish(velocity_message)
-
+			self._last_vel_pub_time = now
+			self.get_logger().info("Stopping movement")
 
 def main(args: list[str] | None = None) -> None:
 	"""Run the keyboard interface while preserving terminal settings."""

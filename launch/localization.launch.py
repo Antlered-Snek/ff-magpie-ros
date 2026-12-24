@@ -157,6 +157,13 @@ def get_localization_nodes(context, launch_state: dict[str, Node]) -> list:
 			parameters=[params_file],
 		),
 		Node(
+			package='ff_magpie_ros',
+			executable='map_saver',
+			name='map_saver',
+			output='screen',
+			parameters=[params_file],
+		),
+		Node(
 			package='robot_localization',
 			executable='ekf_node',
 			name='ekf_filter_node',
