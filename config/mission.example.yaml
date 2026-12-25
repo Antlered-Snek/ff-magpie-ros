@@ -1,1 +1,6 @@
 location_dir: ~/.ros/ff_magpie/test_room
+roi_limits_m:
+  min_x: 0
+  max_x: 0
+  min_y: 0
+  max_y: 0

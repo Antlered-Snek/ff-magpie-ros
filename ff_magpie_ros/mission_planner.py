@@ -555,18 +555,24 @@ class MissionPlanner(Node):
 	def __init__(self) -> None:
 		super().__init__('mission_planner')
 
+		# Declaring Mission Parameters
 		self.declare_parameter('mission_file', '')
+
+		# Declaring Map Parameters
 		self.declare_parameter('map_path', '')
 		self.declare_parameter('slam_map_name', 'slam_map')
-		self.declare_parameter('slam_pose_topic', '/slam_toolbox/pose')
-		self.declare_parameter('reward_topic', '/histogram_generator/prize_grid')
-		self.declare_parameter('command_topic', '/mission_planner/command')
-		self.declare_parameter('status_topic', '/mission_planner/status')
-		self.declare_parameter('waypoints_topic', '/mission_planner/waypoints')
-		self.declare_parameter('navigate_action_name', '/navigate_to_pose')
+
+		# Declaring ROS Communication Parameters
+		self.declare_parameter('slam_pose_topic', '')
+		self.declare_parameter('reward_topic', '')
+		self.declare_parameter('command_topic', '')
+		self.declare_parameter('status_topic', '')
+		self.declare_parameter('waypoints_topic', '')
+		self.declare_parameter('navigate_action_name', '')
 		self.declare_parameter('map_frame_id', 'map')
 
-		self.declare_parameter('map_resolution_m', 0.10)
+		# Declaring Mission Planning Parameters
+		self.declare_parameter('map_resolution_m', 	0.10)
 		self.declare_parameter('rover_radius_m', 0.20)
 		self.declare_parameter('camera_range_min_m', 0.05)
 		self.declare_parameter('camera_range_max_m', 0.40)
@@ -579,13 +585,8 @@ class MissionPlanner(Node):
 		self.declare_parameter('max_waypoints', 50)
 		self.declare_parameter('min_marginal_gain', 1e-6)
 		self.declare_parameter('action_wait_timeout_sec', 2.0)
-		self.declare_parameter('roi_limits_m', {
-			'min_x': 0.0,
-			'max_x': 0.0,
-			'min_y': 0.0,
-			'max_y': 0.0,
-		})
 
+		# Getting Mission Location and ROI from the Mission File
 		location_dir = '~/.ros/ff_magpie'
 		mission_file_value = str(self.get_parameter('mission_file').value).strip()
 		if mission_file_value:
@@ -596,12 +597,34 @@ class MissionPlanner(Node):
 				)
 			with open(mission_file_path, 'r') as f:
 				mission_config = yaml.safe_load(f)
+			if not isinstance(mission_config, dict):
+				raise ValueError(f'Invalid mission file: {mission_file_path}')
 			location_dir = str(mission_config.get('location_dir', location_dir))
 
+			roi = mission_config.get('roi_limits_m')
+		else:
+			roi = None
+
+		self.roi_bounds_m = None
+		if isinstance(roi, dict):
+			limits = (
+				float(roi.get('min_x', 0.0)),
+				float(roi.get('max_x', 0.0)),
+				float(roi.get('min_y', 0.0)),
+				float(roi.get('max_y', 0.0)),
+			)
+			if limits != (0.0, 0.0, 0.0, 0.0):
+				if limits[0] > limits[1] or limits[2] > limits[3]:
+					raise ValueError('ROI minimum values must not exceed maximum values')
+				self.roi_bounds_m = limits
+
+		# Getting Map Parameters as properties
 		self.map_dir = Path(
 			str(self.get_parameter('map_path').value).replace('<LOCATION>', location_dir)
 		).expanduser()
 		self.slam_map_name = str(self.get_parameter('slam_map_name').value)
+
+		# Getting Mission Planning Parameters as properties
 		self.resolution_m = float(self.get_parameter('map_resolution_m').value)
 		self.rover_radius_m = float(self.get_parameter('rover_radius_m').value)
 		self.range_min_m = float(self.get_parameter('camera_range_min_m').value)
@@ -621,21 +644,9 @@ class MissionPlanner(Node):
 		self.action_wait_timeout_sec = float(
 			self.get_parameter('action_wait_timeout_sec').value
 		)
-		self.map_frame_id = str(self.get_parameter('map_frame_id').value)
 
-		roi = self.get_parameter('roi_limits_m').value
-		self.roi_bounds_m = None
-		if isinstance(roi, dict):
-			limits = (
-				float(roi.get('min_x', 0.0)),
-				float(roi.get('max_x', 0.0)),
-				float(roi.get('min_y', 0.0)),
-				float(roi.get('max_y', 0.0)),
-			)
-			if limits != (0.0, 0.0, 0.0, 0.0):
-				if limits[0] > limits[1] or limits[2] > limits[3]:
-					raise ValueError('ROI minimum values must not exceed maximum values')
-				self.roi_bounds_m = limits
+		# Getting ROS Communication Parameters as properties
+		self.map_frame_id = str(self.get_parameter('map_frame_id').value)
 
 		if not math.isfinite(self.resolution_m) or self.resolution_m <= 0.0:
 			raise ValueError('map_resolution_m must be greater than zero')
@@ -718,6 +729,9 @@ class MissionPlanner(Node):
 			f'ros2 topic pub --once {command_topic} std_msgs/msg/String '
 			f'{{data: create}}\n'
 		)
+
+		# Create directories if they're missing
+		self.map_dir.mkdir(parents=True, exist_ok=True)
 
 	def reward_callback(self, message: OccupancyGrid) -> None:
 		"""Keep the newest prize grid; planning waits until this is received."""

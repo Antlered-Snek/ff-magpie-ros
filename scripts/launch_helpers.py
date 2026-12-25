@@ -82,5 +82,42 @@ def load_location_name(mission_file: Path) -> str:
 	"""Load and validate the single-directory mission location name."""
 	with mission_file.expanduser().open(encoding='utf-8') as config_file:
 		mission = yaml.safe_load(config_file)
-	location_dir	= mission.get('location_dir')
+	location_dir = mission.get('location_dir')
 	return location_dir
+
+
+def get_latest_slam_map_path(params_file: Path, mission_file: Path, node_name: str) -> str:
+	"""Return the full path to the latest timestamped SLAM map for a node."""
+	
+	# Load and Check Params file
+	with Path(params_file).expanduser().open(encoding='utf-8') as config_file:
+		config = yaml.safe_load(config_file)
+	try:
+		ros_params		= config[node_name]['ros__parameters']
+		map_path		= str(ros_params['map_path'])
+		slam_map_name	= str(ros_params['slam_map_name'])
+	except (KeyError, TypeError) as error:
+		raise ValueError(
+			f'params_file must define {node_name}.ros__parameters '
+			'map_path and slam_map_name'
+		) from error
+
+	# Load Mission file and get Map directory
+	location_name = load_location_name(Path(mission_file))
+	map_directory = Path(map_path.replace('<LOCATION>', str(location_name))).expanduser()
+	
+	# Get latest .posegraph and .data SLAM map
+	map_files = [
+		path
+		for path in map_directory.glob(f'{slam_map_name}_*')
+		if path.is_file()
+		and path.suffix.lower() == '.posegraph'
+		and path.with_suffix('.data').is_file()
+	]
+	if not map_files:
+		raise FileNotFoundError(
+			f'No timestamped SLAM map pairs found for {slam_map_name!r} '
+			f'in {map_directory}'
+		)
+	return str(max(map_files, key=lambda path: path.stem).with_suffix('').resolve())
+

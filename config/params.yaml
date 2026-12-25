@@ -71,6 +71,7 @@ histogram_generator:
 
 mqtt_bridge:
   ros__parameters:
+    enabled: false
     credentials_file: config/mqtt_credentials.yaml
     mqtt_client_id: ff_magpie_ros
     mqtt_keepalive: 60
@@ -94,7 +95,7 @@ mission_planner:
     waypoints_topic: /mission_planner/waypoints
     navigate_action_name: /navigate_to_pose
     map_frame_id: map
-    rover_radius_m: 0.20
+    rover_radius_m: 0.25
     observation_stride: 10
     map_resolution_m: 0.10
     camera_range_min_m: 0.05
@@ -107,8 +108,3 @@ mission_planner:
     max_waypoints: 50
     min_marginal_gain: 0.000001
     action_wait_timeout_sec: 2.0
-    roi_limits_m:
-      min_x: 0
-      max_x: 0
-      min_y: 0
-      max_y: 0

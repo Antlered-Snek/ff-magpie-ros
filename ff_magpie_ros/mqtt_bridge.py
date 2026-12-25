@@ -49,13 +49,20 @@ class MQTTBridge(Node):
 	def __init__(self) -> None:
 		super().__init__('mqtt_bridge')
 
-		# These parameters are shared with the bridge's section in params.yaml.
+		self.declare_parameter('enabled', False)
 		self.declare_parameter('credentials_file', '')
 		self.declare_parameter('mqtt_client_id', 'ff_magpie_ros')
 		self.declare_parameter('mqtt_keepalive', 60)
 		self.declare_parameter('mqtt_qos', 1)
 		self.declare_parameter('ros_queue_depth', 10)
 		self.declare_parameter('subscriptions', [])
+
+		# Enable
+		enabled: bool = bool(self.get_parameter('enabled').value) 
+		if not enabled:
+			self.get_logger().info('MQTT bridge not enabled, exiting...')
+			self.destroy_node()
+			raise NodeDisabled()
 
 		# Get MQTT Credentials
 		pkg_share = get_package_share_directory('ff_magpie_ros')
@@ -201,14 +208,18 @@ class MQTTBridge(Node):
 		self._mqtt_client.loop_stop()
 
 
+class NodeDisabled(Exception):
+	"""Raised when the node's `enabled` parameter is false at startup"""
+
+
 def main(args: list[str] | None = None) -> None:
 	rclpy.init(args=args)
 	node: MQTTBridge | None = None
 	try:
 		node = MQTTBridge()
 		rclpy.spin(node)
-	except KeyboardInterrupt:
-		# Treat Ctrl+C as the normal ROS node shutdown path.
+	except (KeyboardInterrupt, NodeDisabled):
+		# Treat Ctrl+C and intentional disabled startup as normal shutdown.
 		pass
 	finally:
 		if node is not None:

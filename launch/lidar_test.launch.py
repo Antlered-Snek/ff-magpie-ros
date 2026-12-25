@@ -21,7 +21,7 @@ def get_lidar_test_arguments() -> list:
 	)
 	slam_params_file = DeclareLaunchArgument(
 		'slam_params_file',
-		default_value=PathJoinSubstitution([package_share, 'config', 'slam_mapping.yaml']),
+		default_value=PathJoinSubstitution([package_share, 'config', 'external', 'slam_mapping.yaml']),
 		description='Path to the slam_toolbox parameter file.',
 	)
 	slam_launch_file = DeclareLaunchArgument(
@@ -31,7 +31,7 @@ def get_lidar_test_arguments() -> list:
 	)
 	rviz_config_file = DeclareLaunchArgument(
 		'rviz_config_file',
-		default_value=PathJoinSubstitution([package_share, 'rviz', 'default.rviz']),
+		default_value=PathJoinSubstitution([package_share, 'config', 'external', 'default.rviz']),
 		description='Path to the slam_toolbox launch file.',
 	)
 

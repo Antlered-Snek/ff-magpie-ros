@@ -24,7 +24,7 @@ def get_manual_piloting_arguments() -> list:
 	)
 	ekf_file = DeclareLaunchArgument(
 		'ekf_file',
-		default_value=PathJoinSubstitution([package_share, 'config', 'ekf.yaml']),
+		default_value=PathJoinSubstitution([package_share, 'config', 'external', 'ekf.yaml']),
 		description='Path to the ROS EKF parameter file.',
 	)
 

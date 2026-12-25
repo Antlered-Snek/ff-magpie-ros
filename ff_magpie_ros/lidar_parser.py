@@ -235,7 +235,8 @@ class LidarParser(Node):
 			if distance_mm > 0:
 				distance_m = distance_mm / 1000.0
 				if RANGE_MIN <= distance_m <= RANGE_MAX:
-					self._ranges[int(round(angle_deg)) % SCAN_SIZE] = distance_m
+					idx = -(int(round(angle_deg))) % SCAN_SIZE	# Added negative because SLAM Map was mirrored
+					self._ranges[idx] = distance_m
 			self._last_angle_deg = angle_deg
 
 	def _publish_scan(self, speed_dps: int) -> None:
