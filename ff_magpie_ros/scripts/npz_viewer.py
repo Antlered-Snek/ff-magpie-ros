@@ -5,7 +5,17 @@ import plotly.graph_objects as go
 import yaml
 
 # 1. Load the NPZ file
-config_directory = Path(__file__).resolve().parents[1] / 'config'
+script_path = Path(__file__).resolve()
+config_directory = next(
+    (
+        parent / 'config'
+        for parent in script_path.parents
+        if (parent / 'config' / 'mission.yaml').is_file()
+    ),
+    None,
+)
+if config_directory is None:
+    raise FileNotFoundError(f'Could not locate config/mission.yaml from {script_path}')
 with (config_directory / 'mission.yaml').open(encoding='utf-8') as mission_file:
     mission = yaml.safe_load(mission_file)
 file_directory = (Path.home() / '.ros' / 'ff_magpie' / mission['location'] / 'dataset_histogram')

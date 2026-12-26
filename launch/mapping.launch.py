@@ -26,7 +26,7 @@ from launch_ros.substitutions import FindPackageShare
 from launch import LaunchDescription
 
 # Scripts
-from scripts.launch_helpers import load_location_name
+from ff_magpie_ros.scripts.launch_helpers import load_location_name
 
 
 def get_mapping_arguments() -> list:

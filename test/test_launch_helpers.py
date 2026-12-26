@@ -20,8 +20,8 @@ import yaml
 from launch.events.process import ProcessExited
 from launch_ros.actions import Node
 
-from scripts import launch_helpers
-from scripts.launch_helpers import (
+from ff_magpie_ros.scripts import launch_helpers
+from ff_magpie_ros.scripts.launch_helpers import (
     launch_maixcam_ssh,
     load_mapping_map_path,
     load_storage_parameter_overrides,

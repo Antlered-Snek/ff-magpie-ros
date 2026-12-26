@@ -11,7 +11,7 @@ from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
-from scripts.launch_helpers import launch_maixcam_ssh, get_latest_slam_map_path
+from ff_magpie_ros.scripts.launch_helpers import launch_maixcam_ssh, get_latest_slam_map_path
 
 
 def get_localization_arguments() -> list:
@@ -21,8 +21,8 @@ def get_localization_arguments() -> list:
 	params_file_path  = get_package_share_path('ff_magpie_ros') / 'config' / 'params.yaml'
 	mission_file_path = get_package_share_path('ff_magpie_ros') / 'config' / 'mission.yaml'
 
-	local_params_file = DeclareLaunchArgument(
-		'params_file',
+	cust_params_file = DeclareLaunchArgument(
+		'cust_params_file',
 		default_value=PathJoinSubstitution([package_share, 'config', 'params.yaml']),
 		description='Shared robot and mission parameters.',
 	)
@@ -52,12 +52,12 @@ def get_localization_arguments() -> list:
 		description='Nav2 controller, planner, costmap, and behavior parameters.',
 	)
 	
-	return [local_params_file, mission_file, ekf_file, slam_params_file, slam_map_file, nav2_params_file]
+	return [cust_params_file, mission_file, ekf_file, slam_params_file, slam_map_file, nav2_params_file]
 
 
 def get_localization_nodes(context, share_node: dict[str, Node]) -> list:
 	"""Create robot nodes and include both SLAM Toolbox and Nav2."""
-	cust_params_file  = LaunchConfiguration('local_params_file')	# Different name because Nav2's override
+	cust_params_file  = LaunchConfiguration('cust_params_file')	# Different name because Nav2's override
 	mission_file	  = LaunchConfiguration('mission_file')
 	ekf_file		  = LaunchConfiguration('ekf_file')
 	slam_params_file  = LaunchConfiguration('slam_params_file')

@@ -7,7 +7,7 @@ from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
 from launch import LaunchDescription
-from scripts.launch_helpers import launch_maixcam_ssh
+from ff_magpie_ros.scripts.launch_helpers import launch_maixcam_ssh
 
 
 def get_maixcam_test_arguments() -> list:
