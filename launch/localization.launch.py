@@ -1,6 +1,9 @@
 """Launch the full localization, navigation, planning, and robot bringup."""
 
 
+from pathlib import Path
+from ament_index_python.packages import get_package_share_path
+
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction, ExecuteProcess
 from launch.launch_description_sources import PythonLaunchDescriptionSource
@@ -15,45 +18,37 @@ def get_localization_arguments() -> list:
 	"""Declare launch inputs shared by the robot and navigation stack."""
 	package_share = FindPackageShare('ff_magpie_ros')
 	# nav2_share = FindPackageShare('nav2_bringup')
+	params_file_path  = get_package_share_path('ff_magpie_ros') / 'config' / 'params.yaml'
+	mission_file_path = get_package_share_path('ff_magpie_ros') / 'config' / 'mission.yaml'
 
 	params_file = DeclareLaunchArgument(
 		'params_file',
-		default_value=PathJoinSubstitution([
-			package_share, 'config', 'params.yaml',
-		]),
+		default_value=PathJoinSubstitution([package_share, 'config', 'params.yaml']),
 		description='Shared robot and mission parameters.',
 	)
 	mission_file = DeclareLaunchArgument(
 		'mission_file',
-		default_value=PathJoinSubstitution([
-			package_share, 'config', 'mission.yaml',
-		]),
+		default_value=PathJoinSubstitution([package_share, 'config', 'mission.yaml']),
 		description='Mission file containing the location-specific storage path.',
 	)
 	ekf_file = DeclareLaunchArgument(
 		'ekf_file',
-		default_value=PathJoinSubstitution([
-			package_share, 'config', 'external', 'ekf.yaml',
-		]),
+		default_value=PathJoinSubstitution([package_share, 'config', 'external', 'ekf.yaml']),
 		description='Robot-localization EKF parameters.',
 	)
 	slam_params_file = DeclareLaunchArgument(
 		'slam_params_file',
-		default_value=PathJoinSubstitution([
-			package_share, 'config', 'external', 'slam_localization.yaml',
-		]),
+		default_value=PathJoinSubstitution([package_share, 'config', 'external', 'slam_localization.yaml']),
 		description='SLAM Toolbox parameters for saved-map localization.',
 	)
 	slam_map_file = DeclareLaunchArgument(
 		'slam_map_file',
-		default_value=get_latest_slam_map_path(params_file, mission_file, "mission_planner"),
+		default_value=get_latest_slam_map_path(params_file_path, mission_file_path, "mission_planner"),
 		description='Saved pose-graph base name, for example /path/to/slam_map_timestamp.',
 	)
 	nav2_params_file = DeclareLaunchArgument(
 		'nav2_params_file',
-		default_value=PathJoinSubstitution([
-			package_share, 'config', 'external', 'nav2_params.yaml',
-		]),
+		default_value=PathJoinSubstitution([package_share, 'config', 'external', 'nav2_params.yaml']),
 		description='Nav2 controller, planner, costmap, and behavior parameters.',
 	)
 	
@@ -72,7 +67,7 @@ def get_localization_nodes(context, share_node: dict[str, Node]) -> list:
 	# Custom Nodes
 	vision_bridge = Node(
 		package='ff_magpie_ros',
-		executable='camera',
+		executable='vision_bridge',
 		name='vision_bridge',
 		output='screen',
 		parameters=[params_file, {'mission_file': mission_file}],

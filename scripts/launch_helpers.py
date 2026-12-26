@@ -18,9 +18,7 @@ ssh_wait_path = str(pkg_share / 'scripts' / 'ssh_wait.py')
 
 def launch_maixcam_ssh(context: Any, camera_action: Any) -> list[Any]:
 	"""Wait for SSH, then open a terminal for the interactive camera session."""
-	params_file = Path(
-		LaunchConfiguration('params_file').perform(context)
-	).expanduser()
+	params_file = Path(LaunchConfiguration('params_file').perform(context)).expanduser()
 	with params_file.open(encoding='utf-8') as config_file:
 		config = yaml.safe_load(config_file)
 
@@ -31,11 +29,22 @@ def launch_maixcam_ssh(context: Any, camera_action: Any) -> list[Any]:
 		host = str(camera_params['target_ip']).strip()
 		package_path = str(camera_params['ssh_package_name']).rstrip('/')
 	except (KeyError, TypeError) as error:
-		raise ValueError(
-			'params_file must define vision_bridge.ros__parameters '
-			'hostname, password, target_ip, and ssh_package_name'
-		) from error
+		vb = config.get("vision_bridge") if isinstance(config, dict) else None
+		params = vb.get("ros__parameters") if isinstance(vb, dict) else None
+		has_params = isinstance(params, dict)
+		
+		def _check_success(is_successful: bool) -> str:
+			return "SUCCESS" if is_successful else "FAILED"
 
+		raise ValueError(
+			"params_file fails to define the following:\n"
+			f"- vision_bridge:        {_check_success(isinstance(vb, dict))}\n"
+			f"-   ros__parameters:    {_check_success(has_params)}\n"
+			f"-     hostname:         {_check_success(has_params and 'password' in params)}\n"
+			f"-     password:         {_check_success(has_params and 'password' in params)}\n"
+			f"-     target_ip:        {_check_success(has_params and 'target_ip' in params)}\n"
+			f"-     ssh_package_name: {_check_success(has_params and 'ssh_package_name' in params)}\n"
+		) from error
 	if not username or not password or not host or not package_path:
 		raise ValueError(
 			'hostname, password, target_ip, and ssh_package_name '
@@ -90,7 +99,7 @@ def get_latest_slam_map_path(params_file: Path, mission_file: Path, node_name: s
 	"""Return the full path to the latest timestamped SLAM map for a node."""
 	
 	# Load and Check Params file
-	with Path(params_file).expanduser().open(encoding='utf-8') as config_file:
+	with params_file.expanduser().open(encoding='utf-8') as config_file:
 		config = yaml.safe_load(config_file)
 	try:
 		ros_params		= config[node_name]['ros__parameters']
@@ -103,7 +112,7 @@ def get_latest_slam_map_path(params_file: Path, mission_file: Path, node_name: s
 		) from error
 
 	# Load Mission file and get Map directory
-	location_name = load_location_name(Path(mission_file))
+	location_name = load_location_name(mission_file.expanduser())
 	map_directory = Path(map_path.replace('<LOCATION>', str(location_name))).expanduser()
 	
 	# Get latest .posegraph and .data SLAM map
@@ -120,4 +129,3 @@ def get_latest_slam_map_path(params_file: Path, mission_file: Path, node_name: s
 			f'in {map_directory}'
 		)
 	return str(max(map_files, key=lambda path: path.stem).with_suffix('').resolve())
-
