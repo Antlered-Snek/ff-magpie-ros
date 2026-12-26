@@ -10,6 +10,7 @@ vision_bridge:
     target_ip: 10.96.240.1
     output_dir: <LOCATION>/dataset_tracked
     file_prefix: tracked_detections_run
+    start_exclusion_radius_m: 0.25 # Exclude tracked detections within this distance of the run start
     camera_data_topic: /camera/telemetry
     camera_debug_topic: /camera/debug_detections
     camera_command_topic: /camera/command
@@ -86,12 +87,15 @@ mqtt_bridge:
 
 mission_planner:
   ros__parameters:
+    pickup_mode_enabled: false # Opt in to retrieving detections from vision_topic
+    go_home_after_waypoints: false # Pickup batches still return home to drop off
     map_path: <LOCATION>/map
     slam_map_name: slam_map
     slam_pose_topic: /slam_toolbox/pose
     density_update_topic: /histogram_generator/density_map_path
     command_topic: /mission_planner/command
     status_topic: /mission_planner/status # For MQTT etc
+    vision_topic: /camera/telemetry
     waypoints_topic: /mission_planner/waypoints
     navigate_action_name: /navigate_to_pose
     grabber_topic: /grabber/command
@@ -111,3 +115,6 @@ mission_planner:
     max_waypoints: 50
     min_marginal_gain: 0.000001
     action_wait_timeout_sec: 2.0
+    pickup_batch_size: 5
+    pickup_servo_duration_sec: 1.0
+    detected_object_queue_limit: 100

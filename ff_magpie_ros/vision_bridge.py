@@ -150,12 +150,44 @@ def parse_command(line: str) -> dict[str, Any] | None:
 	return None
 
 
-def save_tracked_detections(dataset: dict[int, TrackedDetections], output_dir: Path, file_prefix: str) -> Path:
+def save_tracked_detections(
+	dataset: dict[int, TrackedDetections],
+	output_dir: Path,
+	file_prefix: str,
+	starting_position: tuple[float, float] | None = None,
+	start_exclusion_radius_m: float = 0.0,
+) -> Path:
 	"""Write tracked detections to a timestamped CSV in the configured directory."""
 	# if not output_dir.strip():
 	# 	raise ValueError('output_dir must not be empty')
 	if not file_prefix.strip() or Path(file_prefix).name != file_prefix:
 		raise ValueError('file_prefix must be a non-empty filename prefix')
+	if (
+		not math.isfinite(start_exclusion_radius_m)
+		or start_exclusion_radius_m < 0.0
+	):
+		raise ValueError('start_exclusion_radius_m must be finite and non-negative')
+
+	if starting_position is not None and not all(
+		math.isfinite(coordinate) for coordinate in starting_position
+	):
+		raise ValueError('starting_position coordinates must be finite')
+
+	excluded_ids: list[int] = []
+	if starting_position is not None and start_exclusion_radius_m > 0.0:
+		start_x, start_y = starting_position
+		excluded_ids = [
+			detection_id
+			for detection_id, detection in dataset.items()
+			if math.hypot(detection.x - start_x, detection.y - start_y)
+			<= start_exclusion_radius_m
+		]
+	excluded_ids_set = set(excluded_ids)
+	detections_to_save = {
+		detection_id: detection
+		for detection_id, detection in dataset.items()
+		if detection_id not in excluded_ids_set
+	}
 
 	timestamp = datetime.now(UTC)
 	filename = f'{file_prefix}_{timestamp.strftime("%Y%m%dT%H%M%S_%fZ")}.csv'
@@ -164,8 +196,8 @@ def save_tracked_detections(dataset: dict[int, TrackedDetections], output_dir: P
 	with csv_path.open('w', newline='', encoding='utf-8') as csv_file:
 		writer = csv.DictWriter(csv_file, fieldnames=TRACKED_DETECTION_CSV_FIELDS)
 		writer.writeheader()
-		for detection_id in sorted(dataset):
-			detection = dataset[detection_id]
+		for detection_id in sorted(detections_to_save):
+			detection = detections_to_save[detection_id]
 			writer.writerow({
 				'id': detection.id,
 				'first_seen': detection.first_seen.isoformat(),
@@ -180,12 +212,14 @@ def save_tracked_detections(dataset: dict[int, TrackedDetections], output_dir: P
 
 	with csv_path.open(newline='', encoding='utf-8') as csv_file:
 		written_rows = sum(1 for _ in csv.DictReader(csv_file))
-	if written_rows != len(dataset):
+	if written_rows != len(detections_to_save):
 		raise csv.Error(
 			f'CSV verification failed for {csv_path}: expected '
-			f'{len(dataset)} detection rows, found {written_rows}'
+			f'{len(detections_to_save)} detection rows, found {written_rows}'
 		)
 
+	for detection_id in excluded_ids:
+		del dataset[detection_id]
 	return csv_path
 
 
@@ -209,6 +243,7 @@ class VisionBridge(Node):
 		# Declaring Dataset Storage Parameters
 		self.declare_parameter('output_dir', '')
 		self.declare_parameter('file_prefix', '')
+		self.declare_parameter('start_exclusion_radius_m', 0.25)
 
 		# Declaring ROS COmmunication Parameters
 		self.declare_parameter('camera_data_topic', '')
@@ -233,12 +268,15 @@ class VisionBridge(Node):
 		# Getting Dataset Storage Parameters as properties
 		self.csv_output_dir  = Path(str(self.get_parameter('output_dir').value).replace("<LOCATION>", location_dir)).expanduser()
 		self.csv_file_prefix = str(self.get_parameter('file_prefix').get_parameter_value().string_value)
+		self.start_exclusion_radius_m = float(self.get_parameter('start_exclusion_radius_m').value)
+		exclusion_radius_is_faulty: bool = not math.isfinite(self.start_exclusion_radius_m) or self.start_exclusion_radius_m < 0.0
+		if exclusion_radius_is_faulty:	raise ValueError('start_exclusion_radius_m must be finite and non-negative')
 
 		# Create directory if they're missing
 		self.csv_output_dir.mkdir(parents=True, exist_ok=True)
 
 		# Getting ROS COmmunication Parameters as strings
-		# camera_data_topic 	 :str = str(self.get_parameter('camera_data_topic').get_parameter_value().string_value)
+		camera_data_topic	 :str = str(self.get_parameter('camera_data_topic').get_parameter_value().string_value)
 		camera_debug_topic	 :str = str(self.get_parameter('camera_debug_topic').get_parameter_value().string_value)
 		camera_command_topic :str = str(self.get_parameter('camera_command_topic').get_parameter_value().string_value)
 		slam_pose_topic		 :str = str(self.get_parameter('slam_pose_topic').get_parameter_value().string_value)
@@ -252,6 +290,8 @@ class VisionBridge(Node):
 		self.dataset: dict[int, TrackedDetections] = {}
 		self.robot_pose: tuple[float, float, float] | None = None
 		self.robot_pose_frame: str | None = None
+		self.capture_started = True
+		self.run_start_position: tuple[float, float] | None = None
 
 		# Storage Properties
 		self.telemetry_packets_received = 0
@@ -265,10 +305,10 @@ class VisionBridge(Node):
 		self.empty_detection_packets = 0
 
 		# ROS Communication
-		# self.telemetry_publisher = self.create_publisher(String, camera_data_topic, 10)
+		self.telemetry_publisher = self.create_publisher(String, camera_data_topic, 10)
 		self.debug_detections_publisher = self.create_publisher(String, camera_debug_topic, 10)
-		self.command_subscription = self.create_subscription(String, camera_command_topic, self.command_callback, 10)
-		self.pose_subscription = self.create_subscription(PoseWithCovarianceStamped, slam_pose_topic, self.pose_callback, 10,)
+		self.create_subscription(String, camera_command_topic, self.command_callback, 10)
+		self.create_subscription(PoseWithCovarianceStamped, slam_pose_topic, self.pose_callback, 10,)
 		self.publish_timer = self.create_timer(0.02, self.process_pending_telemetry)
 		self.command_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
@@ -370,6 +410,8 @@ class VisionBridge(Node):
 			quaternion_yaw(orientation.x, orientation.y, orientation.z, orientation.w),
 		)
 		self.robot_pose_frame = message.header.frame_id
+		if self.capture_started and self.run_start_position is None:
+			self.run_start_position = self.robot_pose[:2]
 
 	def store_telemetry(self, payload: dict[str, Any]) -> int:
 		"""Project detections into the SLAM frame and update per-ID aggregates."""
@@ -381,9 +423,7 @@ class VisionBridge(Node):
 
 		detections = payload.get('detections', [])
 		if not isinstance(detections, list):
-			self.get_logger().warning(
-				'Skipping telemetry packet: detections must be a list'
-			)
+			self.get_logger().warning('Skipping telemetry packet: detections must be a list')
 			return 0
 
 		# For every detection in payload
@@ -398,7 +438,7 @@ class VisionBridge(Node):
 
 			try:
 				# Get values
-				detection_id	= int(detection['id'])
+				detection_id	=   int(detection['id'])
 				distance		= float(detection['distance_m'])
 				angle_x			= float(detection['angle_x_deg'])
 				angle_y			= float(detection['angle_y_deg'])
@@ -485,10 +525,7 @@ class VisionBridge(Node):
 			detections = payload.get('detections', [])
 			if not isinstance(detections, list):
 				self.invalid_detection_packets += 1
-				self.get_logger().warning(
-					f'[{sender_ip}:{sender_port}] Invalid telemetry: '
-					'detections must be a list'
-				)
+				self.get_logger().warning(f'[{sender_ip}:{sender_port}] Invalid telemetry: detections must be a list')
 				continue
 
 			# If no detections
@@ -511,7 +548,7 @@ class VisionBridge(Node):
 			if publish:
 				message = String()
 				message.data = json.dumps(payload, separators=(',', ':'))
-				# self.telemetry_publisher.publish(message)
+				self.telemetry_publisher.publish(message)
 
 				# Debug Message published to /camera/debug_detections
 				detections = payload.get('detections', [])
@@ -553,6 +590,8 @@ class VisionBridge(Node):
 		# Execute command to restart and reset everything
 		if command == 'start':
 			self.dataset.clear()
+			self.run_start_position = (self.robot_pose[:2] if self.robot_pose is not None else None)
+			self.capture_started = True
 			self._last_logged_dataset_size = 0
 			self.detections_received = 0
 			self.detections_stored = 0
@@ -568,6 +607,7 @@ class VisionBridge(Node):
 		# Execute command for exiting
 		if command in ('stop', 'quit', 'exit'):
 			self.paused = True
+			self.capture_started = False
 			self.get_logger().info('Telemetry paused; saving run to CSV.')
 			try:
 				self._save_current_dataset()
@@ -673,7 +713,13 @@ class VisionBridge(Node):
 				'warnings for per-detection validation details.'
 			)
 
-		csv_path = save_tracked_detections(self.dataset, self.csv_output_dir, self.csv_file_prefix)
+		csv_path = save_tracked_detections(
+			self.dataset,
+			self.csv_output_dir,
+			self.csv_file_prefix,
+			self.run_start_position,
+			self.start_exclusion_radius_m,
+		)
 		self.get_logger().info(f'Saved {len(self.dataset)} tracked detection IDs to {csv_path}')
 		return csv_path
 

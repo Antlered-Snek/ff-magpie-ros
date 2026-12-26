@@ -1,9 +1,12 @@
+from collections import deque
+from dataclasses import dataclass
+from pathlib import Path
+
+import json
 import math
+import cv2
 import numpy as np
 import yaml
-import cv2
-from pathlib import Path
-from dataclasses import dataclass
 from scipy.ndimage import binary_dilation
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
@@ -17,7 +20,7 @@ from nav_msgs.msg import Path as NavPath
 from nav2_msgs.action import NavigateToPose
 from rclpy.action import ActionClient
 from rclpy.node import Node
-from std_msgs.msg import String
+from std_msgs.msg import Int8MultiArray, String
 
 
 
@@ -39,6 +42,14 @@ class CoverageWaypoint:
     world_y_m: float
     yaw_rad: float
     marginal_gain: float
+
+
+@dataclass(frozen=True)
+class DetectedObject:
+    id: int
+    x: float
+    y: float
+    frame_id: str
 
 
 # Travel Weights
@@ -598,7 +609,7 @@ def build_ordered_waypoints(
 
 # ROS Node
 class MissionPlanner(Node):
-	"""Create and execute an ordered coverage mission with Nav2."""
+	"""Plan coverage and optionally prioritize vision-guided object pickup."""
 
 	def __init__(self) -> None:
 		super().__init__('mission_planner')
@@ -619,6 +630,8 @@ class MissionPlanner(Node):
 		self.declare_parameter('status_topic', '')
 		self.declare_parameter('waypoints_topic', '')
 		self.declare_parameter('navigate_action_name', '')
+		self.declare_parameter('vision_topic', '')
+		self.declare_parameter('grabber_topic', '')
 		self.declare_parameter('map_frame_id', 'map')
 
 		# Declaring Mission Planning Parameters
@@ -635,6 +648,11 @@ class MissionPlanner(Node):
 		self.declare_parameter('max_waypoints', 50)
 		self.declare_parameter('min_marginal_gain', 1e-6)
 		self.declare_parameter('action_wait_timeout_sec', 2.0)
+		self.declare_parameter('pickup_mode_enabled', False)
+		self.declare_parameter('pickup_batch_size', 5)
+		self.declare_parameter('pickup_servo_duration_sec', 1.0)
+		self.declare_parameter('go_home_after_waypoints', False)
+		self.declare_parameter('detected_object_queue_limit', 100)
 
 		# Getting Mission Location and ROI from the Mission File
 		location_dir = '~/.ros/ff_magpie'
@@ -655,7 +673,7 @@ class MissionPlanner(Node):
 		else:
 			roi = None
 
-		self.roi_bounds_m = None
+		self.roi_bounds_m = None	# None by default if every value is 0.0
 		if isinstance(roi, dict):
 			limits = (
 				float(roi.get('min_x', 0.0)),
@@ -664,8 +682,7 @@ class MissionPlanner(Node):
 				float(roi.get('max_y', 0.0)),
 			)
 			if limits != (0.0, 0.0, 0.0, 0.0):
-				if limits[0] > limits[1] or limits[2] > limits[3]:
-					raise ValueError('ROI minimum values must not exceed maximum values')
+				if limits[0] > limits[1] or limits[2] > limits[3]:	raise ValueError('ROI minimum values must not exceed maximum values')
 				self.roi_bounds_m = limits
 
 		# Getting Map Parameters as properties
@@ -683,50 +700,41 @@ class MissionPlanner(Node):
 			self.density_map_path = ''
 
 		# Getting Mission Planning Parameters as properties
-		self.resolution_m = float(self.get_parameter('map_resolution_m').value)
-		self.rover_radius_m = float(self.get_parameter('rover_radius_m').value)
-		self.range_min_m = float(self.get_parameter('camera_range_min_m').value)
-		self.range_max_m = float(self.get_parameter('camera_range_max_m').value)
-		self.fov_rad = math.radians(float(self.get_parameter('camera_fov_deg').value))
-		self.observation_stride = int(self.get_parameter('observation_stride').value)
-		self.obstacle_threshold = int(self.get_parameter('obstacle_threshold').value)
-		self.treat_unknown_as_blocked = bool(
-			self.get_parameter('treat_unknown_as_blocked').value
-		)
-		self.allow_diagonal = bool(self.get_parameter('allow_diagonal').value)
-		self.heading_deg = tuple(
-			int(degree) for degree in self.get_parameter('headings_deg').value
-		)
-		self.max_waypoints = int(self.get_parameter('max_waypoints').value)
-		self.min_marginal_gain = float(self.get_parameter('min_marginal_gain').value)
-		self.action_wait_timeout_sec = float(
-			self.get_parameter('action_wait_timeout_sec').value
-		)
+		self.resolution_m					= float(self.get_parameter('map_resolution_m').value)
+		self.rover_radius_m 				= float(self.get_parameter('rover_radius_m').value)
+		self.range_min_m 					= float(self.get_parameter('camera_range_min_m').value)
+		self.range_max_m 					= float(self.get_parameter('camera_range_max_m').value)
+		self.fov_rad 						= math.radians(float(self.get_parameter('camera_fov_deg').value))
+		self.observation_stride 			= int(self.get_parameter('observation_stride').value)
+		self.obstacle_threshold 			= int(self.get_parameter('obstacle_threshold').value)
+		self.treat_unknown_as_blocked 		= bool(self.get_parameter('treat_unknown_as_blocked').value)
+		self.allow_diagonal 				= bool(self.get_parameter('allow_diagonal').value)
+		self.heading_deg 					= tuple(int(degree) for degree in self.get_parameter('headings_deg').value)
+		self.max_waypoints 					= int(self.get_parameter('max_waypoints').value)
+		self.min_marginal_gain 				= float(self.get_parameter('min_marginal_gain').value)
+		self.action_wait_timeout_sec 		= float(self.get_parameter('action_wait_timeout_sec').value)
+		self.pickup_mode_enabled 			= bool(self.get_parameter('pickup_mode_enabled').value)
+		self.pickup_batch_size 				= int(self.get_parameter('pickup_batch_size').value)
+		self.pickup_servo_duration_sec 		= float(self.get_parameter('pickup_servo_duration_sec').value)
+		self.go_home_after_waypoints 		= bool(self.get_parameter('go_home_after_waypoints').value)
+		self.detected_object_queue_limit 	= int(self.get_parameter('detected_object_queue_limit').value)
 
 		# Getting ROS Communication Parameters as properties
 		self.map_frame_id = str(self.get_parameter('map_frame_id').value)
 
-		if not math.isfinite(self.resolution_m) or self.resolution_m <= 0.0:
-			raise ValueError('map_resolution_m must be greater than zero')
-		if not math.isfinite(self.rover_radius_m) or self.rover_radius_m < 0.0:
-			raise ValueError('rover_radius_m must be non-negative')
-		if not math.isfinite(self.range_min_m) or self.range_min_m < 0.0:
-			raise ValueError('camera_range_min_m must be non-negative')
-		if not math.isfinite(self.range_max_m) or self.range_max_m < self.range_min_m:
-			raise ValueError('camera_range_max_m must cover camera_range_min_m')
-		if not math.isfinite(self.fov_rad) or self.fov_rad <= 0.0:
-			raise ValueError('camera_fov_deg must be greater than zero')
-		if self.observation_stride <= 0:
-			raise ValueError('observation_stride must be greater than zero')
-		if self.max_waypoints < 0:
-			raise ValueError('max_waypoints must be non-negative')
-		if (
-			not math.isfinite(self.action_wait_timeout_sec)
-			or self.action_wait_timeout_sec <= 0.0
-		):
-			raise ValueError('action_wait_timeout_sec must be greater than zero')
-		if not self.heading_deg:
-			raise ValueError('headings_deg must contain at least one heading')
+		if not math.isfinite(self.resolution_m) or self.resolution_m <= 0.0:			raise ValueError('map_resolution_m must be greater than zero')
+		if not math.isfinite(self.rover_radius_m) or self.rover_radius_m < 0.0:			raise ValueError('rover_radius_m must be non-negative')
+		if not math.isfinite(self.range_min_m) or self.range_min_m < 0.0:				raise ValueError('camera_range_min_m must be non-negative')
+		if not math.isfinite(self.range_max_m) or self.range_max_m < self.range_min_m:	raise ValueError('camera_range_max_m must cover camera_range_min_m')
+		if not math.isfinite(self.fov_rad) or self.fov_rad <= 0.0:						raise ValueError('camera_fov_deg must be greater than zero')
+		if self.observation_stride <= 0:												raise ValueError('observation_stride must be greater than zero')
+		if self.max_waypoints < 0:														raise ValueError('max_waypoints must be non-negative')
+		if self.pickup_batch_size <= 0:													raise ValueError('pickup_batch_size must be greater than zero')
+		if self.detected_object_queue_limit <= 0:										raise ValueError('detected_object_queue_limit must be greater than zero')
+		if not self.heading_deg:														raise ValueError('headings_deg must contain at least one heading')
+		if (not math.isfinite(self.action_wait_timeout_sec) or self.action_wait_timeout_sec <= 0.0):		raise ValueError('action_wait_timeout_sec must be greater than zero')
+		if (not math.isfinite(self.pickup_servo_duration_sec) or self.pickup_servo_duration_sec <= 0.0):	raise ValueError('pickup_servo_duration_sec must be greater than zero')
+		
 
 		self.cone_offsets = {
 			degree: precompute_fov_cone_offsets(
@@ -746,20 +754,44 @@ class MissionPlanner(Node):
 		self._pause_pending = False
 		self._active_index = -1
 		self._goal_handle = None
+		self._goal_generation = 0
+		self._goal_kind: str | None = None
+		self._goal_target: tuple[float, float, float] | None = None
+		self._next_waypoint_index = 0
+		self._home_pose: tuple[float, float, float] | None = None
+		self._at_home = False
+		self._return_reason: str | None = None
+		self._detected_queue: deque[DetectedObject] = deque()
+		self._detection_states: dict[int, str] = {}
+		self._active_detection: DetectedObject | None = None
+		self._held_objects: list[DetectedObject] = []
+		self._found_count = 0
+		self._retrieved_count = 0
+		self._dropped_count = 0
+		self._servo_active = False
+		self._magnet_active = False
+		self._pickup_timer = None
+		self._pickup_motion_interrupted = False
+		self._phase = 'idle'
+		self._phase_before_pause = 'idle'
 
-		slam_pose_topic = str(self.get_parameter('slam_pose_topic').value)
-		density_update_topic = str(self.get_parameter('density_update_topic').value)
-		command_topic = str(self.get_parameter('command_topic').value)
-		status_topic = str(self.get_parameter('status_topic').value)
-		waypoints_topic = str(self.get_parameter('waypoints_topic').value)
-		self.navigate_action_name = str(self.get_parameter('navigate_action_name').value)
+		vision_topic 				= str(self.get_parameter('vision_topic').value)
+		slam_pose_topic 			= str(self.get_parameter('slam_pose_topic').value)
+		density_update_topic 		= str(self.get_parameter('density_update_topic').value)
+		command_topic 				= str(self.get_parameter('command_topic').value)
+		status_topic 				= str(self.get_parameter('status_topic').value)
+		waypoints_topic 			= str(self.get_parameter('waypoints_topic').value)
+		self.navigate_action_name 	= str(self.get_parameter('navigate_action_name').value)
 
 		self.create_subscription(PoseWithCovarianceStamped, slam_pose_topic, self.pose_callback, 10)
+		if vision_topic:	self.create_subscription(String, vision_topic, self.vision_callback, 10)
 		self.create_subscription(String, density_update_topic, self.density_map_update, 10)
 		self.create_subscription(String, command_topic, self.command_callback, 10)
-		self.status_publisher = self.create_publisher(String, status_topic, 10)
+		self.status_publisher 	 = self.create_publisher(String, status_topic, 10)
 		self.waypoints_publisher = self.create_publisher(NavPath, waypoints_topic, 10)
-		self._navigate_client = ActionClient(self, NavigateToPose, self.navigate_action_name)
+		self.grabber_publisher 	 = self.create_publisher(Int8MultiArray, str(self.get_parameter('grabber_topic').value), 10)
+		self._navigate_client 	 = ActionClient(self, NavigateToPose, self.navigate_action_name)
+		self._publish_grabber(False, False)
 
 		# Shared interface names are included so a user can operate the node
 		# without first reading the source.
@@ -769,12 +801,13 @@ class MissionPlanner(Node):
 			f'Status topic:  {status_topic}\n'
 			f'Waypoints:     {waypoints_topic}\n'
 			f'Density updates: {density_update_topic}\n'
+			f'Vision detections: {vision_topic}\n'
 			f'Nav2 action:   {self.navigate_action_name}\n\n'
 			f'Commands:\n'
 			f'  create - rebuild the ordered waypoint plan\n'
-			f'  start  - create if needed, then navigate every waypoint\n'
-			f'  pause  - cancel the active Nav2 goal and hold position\n'
-			f'  resume - resend the paused waypoint\n'
+			f'  start  - create if needed, then run the mission\n'
+			f'  pause  - pause navigation or pickup motion\n'
+			f'  resume - resume the paused mission action\n'
 			f'  stop   - cancel navigation and stop the mission\n'
 			f'  status - report the current mission state\n\n'
 			f'Example:\n'
@@ -795,6 +828,65 @@ class MissionPlanner(Node):
 		pose.header = message.header
 		pose.pose = message.pose.pose
 		self._latest_pose = pose
+
+	def vision_callback(self, message: String) -> None:
+		"""Queue each new, map-framed detection once for pickup."""
+		if not self.pickup_mode_enabled:
+			return
+		try:
+			payload = json.loads(message.data)
+		except json.JSONDecodeError as error:
+			self.get_logger().warning(f'Ignoring invalid vision JSON: {error}')
+			return
+		if not isinstance(payload, dict) or not isinstance(payload.get('detections', []), list):
+			self.get_logger().warning('Ignoring vision payload with invalid detections')
+			return
+
+		for detection in payload.get('detections', []):
+			if not isinstance(detection, dict):
+				continue
+			try:
+				detection_id = int(detection['id'])
+				x = float(detection['x'])
+				y = float(detection['y'])
+				frame_id = str(detection['frame_id'])
+				if not math.isfinite(x) or not math.isfinite(y):
+					raise ValueError('coordinates must be finite')
+			except (KeyError, TypeError, ValueError) as error:
+				self.get_logger().warning(
+					f'Ignoring invalid vision detection: {error}'
+				)
+				continue
+			if frame_id != self.map_frame_id:
+				self.get_logger().warning(
+					f'Ignoring detection {detection_id}: expected frame '
+					f'{self.map_frame_id!r}, got {frame_id!r}'
+				)
+				continue
+			if detection_id in self._detection_states:
+				continue
+			if len(self._detected_queue) >= self.detected_object_queue_limit:
+				self.get_logger().warning(
+					f'Detection queue is full; ignoring detection {detection_id}'
+				)
+				continue
+
+			detected_object = DetectedObject(detection_id, x, y, frame_id)
+			self._detected_queue.append(detected_object)
+			self._detection_states[detection_id] = 'found'
+			self._found_count += 1
+			self._publish_status(
+				f'found detection {detection_id}; '
+				f'queued={len(self._detected_queue)}'
+			)
+
+	def _publish_grabber(self, servo: bool, magnet: bool) -> None:
+		"""Publish servo and magnet states as [servo, magnet]."""
+		self._servo_active = servo
+		self._magnet_active = magnet
+		message = Int8MultiArray()
+		message.data = [int(servo), int(magnet)]
+		self.grabber_publisher.publish(message)
 
 	def _publish_status(self, status: str) -> None:
 		message = String()
@@ -826,11 +918,7 @@ class MissionPlanner(Node):
 		5. Order views and publish them as Nav2 poses.
 		"""
 		if self._running:
-			self._cancel_active_goal()
-			self._running = False
-			self._paused = False
-			self._pause_pending = False
-			self._active_index = -1
+			self._stop_mission(publish_status=False)
 
 		slam_map_path = get_latest_map_path(self.map_dir, self.slam_map_name)
 		if slam_map_path is None:
@@ -847,8 +935,7 @@ class MissionPlanner(Node):
 		# parameterized resolution from being out of step with every saved
 		# map cell. Rebuild the field-of-view offsets for that resolution.
 		map_resolution_m = float(meta.get('resolution', self.resolution_m))
-		if not math.isfinite(map_resolution_m) or map_resolution_m <= 0.0:
-			raise ValueError(f"SLAM map has invalid resolution: {slam_map_path}")
+		if not math.isfinite(map_resolution_m) or map_resolution_m <= 0.0:	raise ValueError(f"SLAM map has invalid resolution: {slam_map_path}")
 		self.resolution_m = map_resolution_m
 		self.cone_offsets = {
 			degree: precompute_fov_cone_offsets(
@@ -862,58 +949,17 @@ class MissionPlanner(Node):
 		}
 
 		slam_grid = load_slam_grid(slam_map_path)
-		free_mask = build_free_mask(
-			slam_grid,
-			self.resolution_m,
-			self.rover_radius_m,
-			self.obstacle_threshold,
-			self.treat_unknown_as_blocked,
-		)
-		travel_graph, cell_to_node = build_travel_graph(
-			free_mask, self.resolution_m, self.allow_diagonal
-		)
+		free_mask = build_free_mask(slam_grid, self.resolution_m, self.rover_radius_m, self.obstacle_threshold, self.treat_unknown_as_blocked)
+		travel_graph, cell_to_node = build_travel_graph(free_mask, self.resolution_m, self.allow_diagonal)
 
 		grid_height, grid_width = slam_grid.shape
 		origin_x_m = float(origin[0])
 		origin_y_m = float(origin[1])
-		roi_mask = build_roi_mask(
-			grid_height,
-			grid_width,
-			self.resolution_m,
-			origin_x_m,
-			origin_y_m,
-			self.roi_bounds_m,
-		)
-
-		if not self.density_map_path:
-			raise ValueError('No density map is available yet')
-		(
-			self.density_map_path,
-			reward_grid,
-			reward_origin_x_m,
-			reward_origin_y_m,
-			reward_resolution_m,
-		) = load_density_map(density_map_path=self.density_map_path)
-		density_grid = align_reward_grid(
-			reward_grid,
-			reward_resolution_m,
-			reward_origin_x_m,
-			reward_origin_y_m,
-			grid_height,
-			grid_width,
-			self.resolution_m,
-			origin_x_m,
-			origin_y_m,
-		)
-
-		candidate_views = get_valid_views(
-			free_mask,
-			roi_mask,
-			self.observation_stride,
-			slam_grid,
-			self.cone_offsets,
-			self.heading_deg,
-		)
+		roi_mask = build_roi_mask(grid_height, grid_width, self.resolution_m, origin_x_m, origin_y_m, self.roi_bounds_m)
+		if not self.density_map_path:	raise ValueError('No density map is available yet')
+		self.density_map_path, reward_grid, reward_origin_x_m, reward_origin_y_m, reward_resolution_m = load_density_map(density_map_path=self.density_map_path)
+		density_grid = align_reward_grid( reward_grid, reward_resolution_m, reward_origin_x_m, reward_origin_y_m, grid_height, grid_width, self.resolution_m, origin_x_m, origin_y_m)
+		candidate_views = get_valid_views(free_mask, roi_mask, self.observation_stride, slam_grid, self.cone_offsets, self.heading_deg)
 
 		start_cell_rc = None
 		if self._latest_pose is not None:
@@ -924,127 +970,331 @@ class MissionPlanner(Node):
 			if pose_cell in cell_to_node:
 				start_cell_rc = pose_cell
 
-		self.waypoints = build_ordered_waypoints(
-			candidate_views=candidate_views,
-			density_grid=density_grid,
-			roi_mask=roi_mask,
-			travel_graph=travel_graph,
-			cell_to_node=cell_to_node,
-			map_resolution_m=self.resolution_m,
-			origin_x_m=origin_x_m,
-			origin_y_m=origin_y_m,
-			max_waypoints=self.max_waypoints,
-			start_cell_rc=start_cell_rc,
-			min_marginal_gain=self.min_marginal_gain,
-		)
+		self.waypoints = build_ordered_waypoints(candidate_views, density_grid, roi_mask, travel_graph, cell_to_node, self.resolution_m, origin_x_m, origin_y_m, self.max_waypoints, start_cell_rc, self.min_marginal_gain)
 		self._publish_waypoints()
 		self._publish_status(f'created {len(self.waypoints)} waypoints')
 
 	def _send_waypoint(self, index: int) -> None:
-		
-		# End if final index has been reached
-		if (index < 0) or (index >= len(self.waypoints)):
-			self._running = False
-			self._publish_status('mission complete')
+		if index < 0 or index >= len(self.waypoints):
+			self._waypoints_complete()
 			return
 
-		# Avoid silently submitting goals when Nav2 is not launched or ready.
+		self._active_index = index
+		waypoint = self.waypoints[index]
+		self._send_navigation_goal(
+			waypoint.world_x_m,
+			waypoint.world_y_m,
+			waypoint.yaw_rad,
+			'waypoint',
+			f'waypoint {index + 1}/{len(self.waypoints)}',
+		)
+
+	def _send_navigation_goal(self, x: float, y: float, yaw: float, kind: str, description: str) -> None:
 		if not self._navigate_client.wait_for_server(timeout_sec=self.action_wait_timeout_sec):
+			if kind == 'pickup':	self._requeue_active_detection()
 			self._running = False
+			self._phase = 'error'
 			self._publish_status(f'Nav2 action server unavailable: {self.navigate_action_name}')
 			return
 
-		# Create Goal
-		self._active_index = index
-		waypoint = self.waypoints[index]
+		self._goal_kind = kind
+		self._goal_target = (x, y, yaw)
+		if kind != 'home':	self._at_home = False
+		self._phase = {
+			'waypoint': 'navigating_waypoint',
+			'pickup': 'navigating_to_pickup',
+			'home': 'returning_home',
+		}[kind]
+		self._goal_generation += 1
+		generation = self._goal_generation
+
 		goal = NavigateToPose.Goal()
 		goal.pose.header.stamp = self.get_clock().now().to_msg()
 		goal.pose.header.frame_id = self.map_frame_id
-		goal.pose.pose.position.x = waypoint.world_x_m
-		goal.pose.pose.position.y = waypoint.world_y_m
-		goal.pose.pose.orientation.z = math.sin(waypoint.yaw_rad * 0.5)
-		goal.pose.pose.orientation.w = math.cos(waypoint.yaw_rad * 0.5)
-
-		# Send Waypoint
+		goal.pose.pose.position.x = x
+		goal.pose.pose.position.y = y
+		goal.pose.pose.orientation.z = math.sin(yaw * 0.5)
+		goal.pose.pose.orientation.w = math.cos(yaw * 0.5)
 		goal_future = self._navigate_client.send_goal_async(goal)
-		goal_future.add_done_callback(self._goal_response_callback)
-		self._publish_status(f'sending waypoint {index + 1}/{len(self.waypoints)}')
+		goal_future.add_done_callback(lambda future: self._goal_response_callback(future, generation))
+		self._publish_status(f'sending {description}')
 
-	def _goal_response_callback(self, future) -> None:
-		"""Method that runs on Nav2's service response"""
+	def _goal_response_callback(self, future, generation: int) -> None:
 		goal_handle = future.result()
-		if not goal_handle.accepted:
-			self._running = False
-			self._publish_status('Nav2 rejected the waypoint goal')
+		if generation != self._goal_generation:
+			if goal_handle.accepted:			goal_handle.cancel_goal_async()
 			return
+		if not goal_handle.accepted:			self._navigation_failed('Nav2 rejected the active goal'); return
+
 		self._goal_handle = goal_handle
 		result_future = goal_handle.get_result_async()
-		result_future.add_done_callback(self._goal_result_callback)
+		result_future.add_done_callback(lambda result: self._goal_result_callback(result, generation))
+		if self._paused or self._pause_pending:	goal_handle.cancel_goal_async()
 
-	def _goal_result_callback(self, future) -> None:
+	def _goal_result_callback(self, future, generation: int) -> None:
+		if generation != self._goal_generation:
+			return
 		self._goal_handle = None
 		if self._pause_pending:
 			self._pause_pending = False
-			if self._running and not self._paused:	self._send_waypoint(self._active_index)
-			else:									self._publish_status(f'paused at waypoint {self._active_index + 1}')
+			if self._running and not self._paused:	self._resend_active_goal()
+			else:									self._publish_status(f'paused during {self._phase_before_pause}')
 			return
-		if self._paused:
-			self._publish_status(f'paused at waypoint {self._active_index + 1}')
-			return
-		if not self._running:
-			return
+		if self._paused:							self._publish_status(f'paused during {self._phase_before_pause}'); return
+		if not self._running:						return
 
 		result = future.result()
-		if result.status == GoalStatus.STATUS_SUCCEEDED:
-			self._send_waypoint(self._active_index + 1)
-		else:
-			self._running = False
-			self._publish_status(f'Nav2 waypoint failed with status {result.status}')
+		if result.status != GoalStatus.STATUS_SUCCEEDED:
+			self._navigation_failed(f'Nav2 {self._goal_kind or "active"} goal failed with status {result.status}')
+			return
+
+		completed_kind = self._goal_kind
+		self._goal_kind = None
+		self._goal_target = None
+		if completed_kind == 'waypoint':
+			self._next_waypoint_index = self._active_index + 1
+			self._process_queue_or_waypoints()
+		elif completed_kind == 'pickup':
+			self._start_pickup_motion()
+		elif completed_kind == 'home':
+			self._at_home = True
+			return_reason = self._return_reason or 'mission'
+			self._return_reason = None
+			self._drop_held_objects()
+			self._publish_status(f'returned home ({return_reason})')
+			self._process_queue_or_waypoints()
+
+	def _navigation_failed(self, reason: str) -> None:
+		if self._goal_kind == 'pickup':
+			self._requeue_active_detection()
+		self._goal_kind = None
+		self._goal_target = None
+		self._running = False
+		self._phase = 'error'
+		self._publish_grabber(False, bool(self._held_objects))
+		self._publish_status(reason)
+
+	def _resend_active_goal(self) -> None:
+		if self._goal_kind is None or self._goal_target is None:
+			self._process_queue_or_waypoints()
+			return
+		kind = self._goal_kind
+		description = (
+			f'waypoint {self._active_index + 1}/{len(self.waypoints)}'
+			if kind == 'waypoint'
+			else ('pickup target' if kind == 'pickup' else 'home')
+		)
+		self._send_navigation_goal(*self._goal_target, kind, description)
 
 	def _cancel_active_goal(self) -> None:
-		if self._goal_handle is not None:	self._goal_handle.cancel_goal_async()
+		if self._goal_handle is not None:
+			self._goal_handle.cancel_goal_async()
+
+	def _cancel_pickup_timer(self) -> None:
+		if self._pickup_timer is not None:
+			self._pickup_timer.cancel()
+			self.destroy_timer(self._pickup_timer)
+			self._pickup_timer = None
+
+	def _start_pickup_motion(self) -> None:
+		if self._active_detection is None:
+			self._navigation_failed('Pickup target was lost before grabber activation')
+			return
+		self._phase = 'pickup_motion'
+		self._pickup_motion_interrupted = False
+		self._publish_grabber(True, True)
+		self._pickup_timer = self.create_timer(self.pickup_servo_duration_sec, self._complete_pickup_motion)
+		self._publish_status(f'grabbing detection {self._active_detection.id}')
+
+	def _complete_pickup_motion(self) -> None:
+		self._cancel_pickup_timer()
+		detected_object = self._active_detection
+		if detected_object is None:								self._navigation_failed('Pickup target was lost during grabber motion'); return
+		self._held_objects.append(detected_object)
+		self._detection_states[detected_object.id] = 'retrieved'
+		self._retrieved_count += 1
+		self._active_detection = None
+		self._publish_grabber(False, True)
+		self._publish_status(f'retrieved detection {detected_object.id} | holding={len(self._held_objects)}')
+		if len(self._held_objects) >= self.pickup_batch_size:	self._begin_return_home('batch')
+		else:													self._process_queue_or_waypoints()
+
+	def _requeue_active_detection(self) -> None:
+		if self._active_detection is not None:
+			self._detected_queue.appendleft(self._active_detection)
+			self._active_detection = None
+
+	def _process_queue_or_waypoints(self) -> None:
+		if not self._running or self._paused:	return
+		if len(self._held_objects) >= self.pickup_batch_size:	self._begin_return_home('batch'); return
+		if self.pickup_mode_enabled and self._detected_queue:
+			self._active_detection = self._detected_queue.popleft()
+			pose = self._latest_pose.pose if self._latest_pose is not None else None
+			yaw = 0.0
+			if pose is not None:
+				yaw = math.atan2(
+					self._active_detection.y - pose.position.y,
+					self._active_detection.x - pose.position.x,
+				)
+			self._send_navigation_goal(
+				self._active_detection.x,
+				self._active_detection.y,
+				yaw,
+				'pickup',
+				f'detection {self._active_detection.id}',
+			)
+			return
+		self._send_waypoint(self._next_waypoint_index)
+
+	def _begin_return_home(self, reason: str) -> None:
+		if self._home_pose is None:
+			self._running = False
+			self._phase = 'error'
+			self._publish_status('cannot return home: mission start pose is unavailable')
+			return
+		self._return_reason = reason
+		self._send_navigation_goal(*self._home_pose, 'home', 'home to drop off')
+
+	def _drop_held_objects(self) -> None:
+		if not self._held_objects:
+			self._publish_grabber(False, False)
+			return
+		for detected_object in self._held_objects:
+			self._detection_states[detected_object.id] = 'dropped'
+		dropped_now = len(self._held_objects)
+		self._dropped_count += dropped_now
+		self._held_objects.clear()
+		self._publish_grabber(False, False)
+		self._publish_status(
+			f'dropped off {dropped_now} objects; '
+			f'total dropped={self._dropped_count}'
+		)
+
+	def _waypoints_complete(self) -> None:
+		if self._held_objects or (self.go_home_after_waypoints and not self._at_home):
+			self._begin_return_home('complete')
+			return
+		self._finish_mission()
+
+	def _finish_mission(self) -> None:
+		self._running = False
+		self._paused = False
+		self._phase = 'complete'
+		self._publish_grabber(False, bool(self._held_objects))
+		self._publish_status(
+			f'mission complete: found={self._found_count}, '
+			f'retrieved={self._retrieved_count}, dropped={self._dropped_count}, '
+			f'queued={len(self._detected_queue)}, holding={len(self._held_objects)}'
+		)
+
+	def _start_mission(self) -> None:
+		if self._running:
+			self._publish_status('mission is already running')
+			return
+		if not self.waypoints and (
+			self.density_map_path
+			or not (self.pickup_mode_enabled and self._detected_queue)
+		):
+			self.create_waypoints()
+		if not self.waypoints and not (
+			self.pickup_mode_enabled and self._detected_queue
+		):
+			self._publish_status('cannot start: no waypoints or queued detections')
+			return
+		if self.pickup_mode_enabled or self.go_home_after_waypoints:
+			if self._latest_pose is None:
+				self._publish_status('cannot start: waiting for the mission start pose')
+				return
+			if self._latest_pose.header.frame_id != self.map_frame_id:
+				self._publish_status(
+					f'cannot start: mission start pose is not in {self.map_frame_id!r}'
+				)
+				return
+			pose = self._latest_pose.pose
+			orientation = pose.orientation
+			self._home_pose = (
+				pose.position.x,
+				pose.position.y,
+				math.atan2(
+					2.0 * (
+						orientation.w * orientation.z
+						+ orientation.x * orientation.y
+					),
+					1.0 - 2.0 * (
+						orientation.y * orientation.y
+						+ orientation.z * orientation.z
+					),
+				),
+			)
+			self._at_home = True
+		self._running = True
+		self._paused = False
+		self._pause_pending = False
+		self._active_index = -1
+		self._next_waypoint_index = 0
+		self._phase = 'running'
+		self._process_queue_or_waypoints()
+
+	def _stop_mission(self, publish_status: bool = True) -> None:
+		self._goal_generation += 1
+		self._cancel_active_goal()
+		self._cancel_pickup_timer()
+		self._requeue_active_detection()
 		self._goal_handle = None
+		self._goal_kind = None
+		self._goal_target = None
+		self._running = False
+		self._paused = False
+		self._pause_pending = False
+		self._pickup_motion_interrupted = False
+		self._active_index = -1
+		self._phase = 'stopped'
+		self._publish_grabber(False, bool(self._held_objects))
+		if publish_status:
+			self._publish_status('mission stopped')
 
 	def command_callback(self, message: String) -> None:
-		"""
-		Method that handles commands
-		"""
 		command = message.data.strip().lower()
 		try:
-			if   command == 'create':		self.create_waypoints()
-			elif command == 'start':
-				if not self.waypoints:		self.create_waypoints()
-				if not self.waypoints:		self._publish_status('cannot start: no waypoints'); return	# Second shot in-case create_waypoints fails
-				self._running = True
-				self._paused = False
-				self._pause_pending = False
-				self._active_index = -1
-				self._send_waypoint(0)
+			if   command == 'create':	self.create_waypoints()
+			elif command == 'start':	self._start_mission()
 			elif command == 'pause':
-				if not self._running:		self._publish_status('mission is not running'); return
+				if not self._running:	self._publish_status('mission is not running'); return
+				self._phase_before_pause = self._phase
 				self._paused = True
-				self._pause_pending = True
+				self._phase = 'paused'
+				if self._pickup_timer is not None:
+					self._cancel_pickup_timer()
+					self._pickup_motion_interrupted = True
+					self._publish_grabber(False, bool(self._held_objects))
+				self._pause_pending = self._goal_kind is not None
 				self._cancel_active_goal()
-				self._publish_status(f'paused at waypoint {self._active_index + 1}')
+				self._publish_status(f'paused during {self._phase_before_pause}')
 			elif command == 'resume':
-				if not self._running:		self._publish_status('mission is not running'); return
+				if not self._running:	self._publish_status('mission is not running'); return
 				self._paused = False
-				if not self._pause_pending:	self._send_waypoint(self._active_index)
-			elif command in ('stop', 'quit', 'exit'):
-				self._cancel_active_goal()
-				self._running = False
-				self._paused = False
-				self._pause_pending = False
-				self._active_index = -1
-				self._publish_status('mission stopped')
+				self._phase = self._phase_before_pause
+				if self._pause_pending:		return
+				if self._pickup_motion_interrupted:		self._start_pickup_motion()
+				else:									self._resend_active_goal()
+			elif command in ('stop', 'quit', 'exit'):	self._stop_mission()
 			elif command == 'status':
-				state = 'paused' if self._paused else ('running' if self._running else 'idle')
-				self._publish_status(f'{state}: {len(self.waypoints)} waypoints, active={self._active_index + 1}')
-			else:
-				self._publish_status(f'unknown command {message.data!r}; expected create, start, pause, resume, stop, or status')
+				state = 'paused' if self._paused else ('running' if self._running else self._phase)
+				self._publish_status(
+					f'{state}: phase={self._phase}, '
+					f'waypoints={len(self.waypoints)}, '
+					f'active={self._active_index + 1}, '
+					f'found={self._found_count}, '
+					f'retrieved={self._retrieved_count}, '
+					f'dropped={self._dropped_count}, '
+					f'queued={len(self._detected_queue)}, '
+					f'holding={len(self._held_objects)}'
+				)
+			else:	self._publish_status(f'unknown command {message.data!r}; expected create, start, pause, resume, stop, or status')
 		except (OSError, ValueError, KeyError) as error:
 			self._running = False
 			self._paused = False
+			self._phase = 'error'
 			self._publish_status(f'mission planner error: {error}')
 
 
