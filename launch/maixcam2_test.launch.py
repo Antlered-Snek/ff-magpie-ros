@@ -55,7 +55,7 @@ def get_maixcam_test_nodes(context, share_node: dict[str, Node]) -> list:
 
 def get_maixcam_test_scripts(context, share_node: dict[str, Node]) -> list:
 	"""Launch the external MaixCAM SSH session."""
-	ssh_script = launch_maixcam_ssh(context, share_node['vision_bridge'])
+	ssh_script = launch_maixcam_ssh(context, share_node['vision_bridge'], 'params_file')
 	fake_pose_publish = ExecuteProcess(
 		cmd=[
 			'ros2', 'topic', 'pub', '-r', '10',

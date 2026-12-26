@@ -16,9 +16,9 @@ pkg_share = Path(get_package_share_directory('ff_magpie_ros'))
 ssh_wait_path = str(pkg_share / 'scripts' / 'ssh_wait.py')
 
 
-def launch_maixcam_ssh(context: Any, camera_action: Any) -> list[Any]:
+def launch_maixcam_ssh(context: Any, camera_action: Any, params_file_name: str) -> list[Any]:
 	"""Wait for SSH, then open a terminal for the interactive camera session."""
-	params_file = Path(LaunchConfiguration('params_file').perform(context)).expanduser()
+	params_file = Path(LaunchConfiguration(params_file_name).perform(context)).expanduser()
 	with params_file.open(encoding='utf-8') as config_file:
 		config = yaml.safe_load(config_file)
 
@@ -40,7 +40,7 @@ def launch_maixcam_ssh(context: Any, camera_action: Any) -> list[Any]:
 			"params_file fails to define the following:\n"
 			f"- vision_bridge:        {_check_success(isinstance(vb, dict))}\n"
 			f"-   ros__parameters:    {_check_success(has_params)}\n"
-			f"-     hostname:         {_check_success(has_params and 'password' in params)}\n"
+			f"-     hostname:         {_check_success(has_params and 'hostname' in params)}\n"
 			f"-     password:         {_check_success(has_params and 'password' in params)}\n"
 			f"-     target_ip:        {_check_success(has_params and 'target_ip' in params)}\n"
 			f"-     ssh_package_name: {_check_success(has_params and 'ssh_package_name' in params)}\n"

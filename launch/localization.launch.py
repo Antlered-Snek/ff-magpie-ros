@@ -21,7 +21,7 @@ def get_localization_arguments() -> list:
 	params_file_path  = get_package_share_path('ff_magpie_ros') / 'config' / 'params.yaml'
 	mission_file_path = get_package_share_path('ff_magpie_ros') / 'config' / 'mission.yaml'
 
-	params_file = DeclareLaunchArgument(
+	local_params_file = DeclareLaunchArgument(
 		'params_file',
 		default_value=PathJoinSubstitution([package_share, 'config', 'params.yaml']),
 		description='Shared robot and mission parameters.',
@@ -52,17 +52,17 @@ def get_localization_arguments() -> list:
 		description='Nav2 controller, planner, costmap, and behavior parameters.',
 	)
 	
-	return [params_file, mission_file, ekf_file, slam_params_file, slam_map_file, nav2_params_file]
+	return [local_params_file, mission_file, ekf_file, slam_params_file, slam_map_file, nav2_params_file]
 
 
 def get_localization_nodes(context, share_node: dict[str, Node]) -> list:
 	"""Create robot nodes and include both SLAM Toolbox and Nav2."""
-	params_file		 = LaunchConfiguration('params_file')
-	mission_file	 = LaunchConfiguration('mission_file')
-	ekf_file		 = LaunchConfiguration('ekf_file')
-	slam_params_file = LaunchConfiguration('slam_params_file')
-	slam_map_file	 = LaunchConfiguration('slam_map_file').perform(context).strip()
-	nav2_params_file = LaunchConfiguration('nav2_params_file')
+	cust_params_file  = LaunchConfiguration('local_params_file')	# Different name because Nav2's override
+	mission_file	  = LaunchConfiguration('mission_file')
+	ekf_file		  = LaunchConfiguration('ekf_file')
+	slam_params_file  = LaunchConfiguration('slam_params_file')
+	slam_map_file	  = LaunchConfiguration('slam_map_file').perform(context).strip()
+	nav2_params_file  = LaunchConfiguration('nav2_params_file')
 
 	# Custom Nodes
 	vision_bridge = Node(
@@ -70,43 +70,43 @@ def get_localization_nodes(context, share_node: dict[str, Node]) -> list:
 		executable='vision_bridge',
 		name='vision_bridge',
 		output='screen',
-		parameters=[params_file, {'mission_file': mission_file}],
+		parameters=[cust_params_file, {'mission_file': mission_file}],
 	)
 	lidar_parser = Node(
-			package='ff_magpie_ros',
-			executable='lidar_parser',
-			name='lidar_parser',
-			output='screen',
-			parameters=[params_file],
-		)
+		package='ff_magpie_ros',
+		executable='lidar_parser',
+		name='lidar_parser',
+		output='screen',
+		parameters=[cust_params_file],
+	)
 	histogram_generator = Node(
-			package='ff_magpie_ros',
-			executable='histogram_generator',
-			name='histogram_generator',
-			output='screen',
-			parameters=[params_file, {'mission_file': str(mission_file)}],
-		)
+		package='ff_magpie_ros',
+		executable='histogram_generator',
+		name='histogram_generator',
+		output='screen',
+		parameters=[cust_params_file, {'mission_file': mission_file}],
+	)
 	mqtt_bridge = Node(
-			package='ff_magpie_ros',
-			executable='mqtt_bridge',
-			name='mqtt_bridge',
-			output='screen',
-			parameters=[params_file],
-		)
+		package='ff_magpie_ros',
+		executable='mqtt_bridge',
+		name='mqtt_bridge',
+		output='screen',
+		parameters=[cust_params_file],
+	)
 	mission_planner = Node(
-			package='ff_magpie_ros',
-			executable='mission_planner',
-			name='mission_planner',
-			output='screen',
-			parameters=[params_file, {'mission_file': str(mission_file)}],
-		)
+		package='ff_magpie_ros',
+		executable='mission_planner',
+		name='mission_planner',
+		output='screen',
+		parameters=[cust_params_file, {'mission_file': mission_file}],
+	)
 	serial_bridge = Node(
-			package='ff_magpie_ros',
-			executable='serial_bridge',
-			name='serial_bridge',
-			output='screen',
-			parameters=[params_file],
-		)
+		package='ff_magpie_ros',
+		executable='serial_bridge',
+		name='serial_bridge',
+		output='screen',
+		parameters=[cust_params_file],
+	)
 	static_laser_tf = Node(
 		package='tf2_ros',
 		executable='static_transform_publisher',
@@ -123,7 +123,7 @@ def get_localization_nodes(context, share_node: dict[str, Node]) -> list:
 			executable='map_saver',
 			name='map_saver',
 			output='screen',
-			parameters=[params_file],
+			parameters=[cust_params_file],
 		)	
 	share_node['vision_bridge'] = vision_bridge
 
@@ -170,7 +170,7 @@ def get_localization_nodes(context, share_node: dict[str, Node]) -> list:
 
 def get_localization_scripts(context, share_node: dict[str, Node]) -> list:
 	"""Launch the external MaixCAM SSH session when localization starts."""
-	ssh_script = launch_maixcam_ssh(context, share_node['vision_bridge'])
+	ssh_script = launch_maixcam_ssh(context, share_node['vision_bridge'], 'cust_params_file')
 	ekf_start = ExecuteProcess(
 		cmd=[
 			'bash', '-c',
