@@ -15,7 +15,6 @@ from geometry_msgs.msg import PoseStamped
 from geometry_msgs.msg import PoseWithCovarianceStamped
 from nav_msgs.msg import Path as NavPath
 from nav2_msgs.action import NavigateToPose
-from nav_msgs.msg import OccupancyGrid
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from std_msgs.msg import String
@@ -81,6 +80,55 @@ def load_slam_map_metadata(slam_map_path: Path) -> dict:
 	if not isinstance(meta, dict):
 		raise ValueError(f"Invalid SLAM map metadata: {slam_map_path}")
 	return meta
+
+
+def load_density_map(
+	density_dir: Path | str | None	= None,
+	density_map_name: 	str | None	= None,
+	density_map_path: 	str | None	= None,
+) -> tuple[str, np.ndarray, float, float, float]:
+	"""Load an NPZ density map using a density directory and map name."""
+
+	using_path: bool = (density_dir is None) and (density_map_name is None) and not (density_map_path is None)
+	if using_path:
+		density_path = Path(density_map_path).expanduser()
+		if not density_path.is_absolute():
+			density_path = density_path.resolve()
+	else:
+		density_dir = Path(density_dir).expanduser()
+		density_map_name = density_map_name.strip()
+		candidates = list(density_dir.glob(f'{density_map_name}_*.npz'))
+		if not candidates:
+			raise FileNotFoundError(
+				f'No density map named {density_map_name!r} found in {density_dir}'
+			)
+		density_path = max(candidates, key=lambda path: path.stem)
+
+	# Load Density Map
+	with np.load(density_path) as density_file:
+		for key in ('density', 'origin_x', 'origin_y', 'resolution'):
+			if key not in density_file:
+				raise ValueError(f'Density map {density_path} is missing {key!r}')
+		density_grid = np.asarray(density_file['density'], dtype=np.float64)
+		origin_x_m = float(density_file['origin_x'].item())
+		origin_y_m = float(density_file['origin_y'].item())
+		resolution_m = float(density_file['resolution'].item())
+
+	if (
+		density_grid.ndim != 2
+		or density_grid.size == 0
+		or not np.all(np.isfinite(density_grid))
+		or not all(math.isfinite(value) for value in (origin_x_m, origin_y_m, resolution_m))
+		or resolution_m <= 0.0
+	):
+		raise ValueError(f'Density map has invalid data or geometry: {density_path}')
+	return (
+		str(density_path.resolve()),
+		density_grid,
+		origin_x_m,
+		origin_y_m,
+		resolution_m,
+	)
 
 
 def align_reward_grid(
@@ -561,10 +609,12 @@ class MissionPlanner(Node):
 		# Declaring Map Parameters
 		self.declare_parameter('map_path', '')
 		self.declare_parameter('slam_map_name', 'slam_map')
+		self.declare_parameter('density_dir', '~/.ros/ff_magpie/<LOCATION>/dataset_histogram')
+		self.declare_parameter('density_map_name', 'detection_prize_histogram')
 
 		# Declaring ROS Communication Parameters
 		self.declare_parameter('slam_pose_topic', '')
-		self.declare_parameter('reward_topic', '')
+		self.declare_parameter('density_update_topic', '')
 		self.declare_parameter('command_topic', '')
 		self.declare_parameter('status_topic', '')
 		self.declare_parameter('waypoints_topic', '')
@@ -623,6 +673,14 @@ class MissionPlanner(Node):
 			str(self.get_parameter('map_path').value).replace('<LOCATION>', location_dir)
 		).expanduser()
 		self.slam_map_name = str(self.get_parameter('slam_map_name').value)
+		
+		# Initialize density map
+		density_dir		 = str(self.get_parameter('density_dir').value).replace('<LOCATION>', location_dir)
+		density_map_name = str(self.get_parameter('density_map_name').value)
+		try:
+			self.density_map_path, _, _, _, _ = load_density_map(density_dir, density_map_name)
+		except FileNotFoundError:
+			self.density_map_path = ''
 
 		# Getting Mission Planning Parameters as properties
 		self.resolution_m = float(self.get_parameter('map_resolution_m').value)
@@ -682,7 +740,6 @@ class MissionPlanner(Node):
 		}
 
 		self.waypoints: list[CoverageWaypoint] = []
-		self._latest_reward: OccupancyGrid | None = None
 		self._latest_pose: PoseStamped | None = None
 		self._running = False
 		self._paused = False
@@ -691,23 +748,18 @@ class MissionPlanner(Node):
 		self._goal_handle = None
 
 		slam_pose_topic = str(self.get_parameter('slam_pose_topic').value)
-		reward_topic = str(self.get_parameter('reward_topic').value)
+		density_update_topic = str(self.get_parameter('density_update_topic').value)
 		command_topic = str(self.get_parameter('command_topic').value)
 		status_topic = str(self.get_parameter('status_topic').value)
 		waypoints_topic = str(self.get_parameter('waypoints_topic').value)
-		navigate_action_name = str(self.get_parameter('navigate_action_name').value)
-		self.navigate_action_name = navigate_action_name
+		self.navigate_action_name = str(self.get_parameter('navigate_action_name').value)
 
-		self.create_subscription(
-			PoseWithCovarianceStamped, slam_pose_topic, self.pose_callback, 10
-		)
-		self.create_subscription(OccupancyGrid, reward_topic, self.reward_callback, 10)
+		self.create_subscription(PoseWithCovarianceStamped, slam_pose_topic, self.pose_callback, 10)
+		self.create_subscription(String, density_update_topic, self.density_map_update, 10)
 		self.create_subscription(String, command_topic, self.command_callback, 10)
 		self.status_publisher = self.create_publisher(String, status_topic, 10)
 		self.waypoints_publisher = self.create_publisher(NavPath, waypoints_topic, 10)
-		self._navigate_client = ActionClient(
-			self, NavigateToPose, navigate_action_name
-		)
+		self._navigate_client = ActionClient(self, NavigateToPose, self.navigate_action_name)
 
 		# Shared interface names are included so a user can operate the node
 		# without first reading the source.
@@ -716,8 +768,8 @@ class MissionPlanner(Node):
 			f'Command topic: {command_topic}\n'
 			f'Status topic:  {status_topic}\n'
 			f'Waypoints:     {waypoints_topic}\n'
-			f'Reward grid:   {reward_topic}\n'
-			f'Nav2 action:   {navigate_action_name}\n\n'
+			f'Density updates: {density_update_topic}\n'
+			f'Nav2 action:   {self.navigate_action_name}\n\n'
 			f'Commands:\n'
 			f'  create - rebuild the ordered waypoint plan\n'
 			f'  start  - create if needed, then navigate every waypoint\n'
@@ -733,9 +785,9 @@ class MissionPlanner(Node):
 		# Create directories if they're missing
 		self.map_dir.mkdir(parents=True, exist_ok=True)
 
-	def reward_callback(self, message: OccupancyGrid) -> None:
-		"""Keep the newest prize grid; planning waits until this is received."""
-		self._latest_reward = message
+	def density_map_update(self, message: String) -> None:
+		"""Remember the absolute path of the newest density map."""
+		self.density_map_path = message.data.strip()
 
 	def pose_callback(self, message: PoseWithCovarianceStamped) -> None:
 		"""Convert the covariance pose message into the pose format used for planning."""
@@ -833,22 +885,20 @@ class MissionPlanner(Node):
 			self.roi_bounds_m,
 		)
 
-		if self._latest_reward is None:
-			raise ValueError('Waiting for the prize grid on the reward topic')
-		reward_message = self._latest_reward
-		reward_width = int(reward_message.info.width)
-		reward_height = int(reward_message.info.height)
-		if reward_width * reward_height != len(reward_message.data):
-			raise ValueError('Prize grid dimensions do not match its data length')
-
-		reward_grid = np.asarray(
-			reward_message.data, dtype=np.float64
-		).reshape((reward_height, reward_width))
+		if not self.density_map_path:
+			raise ValueError('No density map is available yet')
+		(
+			self.density_map_path,
+			reward_grid,
+			reward_origin_x_m,
+			reward_origin_y_m,
+			reward_resolution_m,
+		) = load_density_map(density_map_path=self.density_map_path)
 		density_grid = align_reward_grid(
 			reward_grid,
-			float(reward_message.info.resolution),
-			float(reward_message.info.origin.position.x),
-			float(reward_message.info.origin.position.y),
+			reward_resolution_m,
+			reward_origin_x_m,
+			reward_origin_y_m,
 			grid_height,
 			grid_width,
 			self.resolution_m,
@@ -891,21 +941,20 @@ class MissionPlanner(Node):
 		self._publish_status(f'created {len(self.waypoints)} waypoints')
 
 	def _send_waypoint(self, index: int) -> None:
-		if index < 0 or index >= len(self.waypoints):
+		
+		# End if final index has been reached
+		if (index < 0) or (index >= len(self.waypoints)):
 			self._running = False
 			self._publish_status('mission complete')
 			return
 
 		# Avoid silently submitting goals when Nav2 is not launched or ready.
-		if not self._navigate_client.wait_for_server(
-			timeout_sec=self.action_wait_timeout_sec
-		):
+		if not self._navigate_client.wait_for_server(timeout_sec=self.action_wait_timeout_sec):
 			self._running = False
-			self._publish_status(
-				f'Nav2 action server unavailable: {self.navigate_action_name}'
-			)
+			self._publish_status(f'Nav2 action server unavailable: {self.navigate_action_name}')
 			return
 
+		# Create Goal
 		self._active_index = index
 		waypoint = self.waypoints[index]
 		goal = NavigateToPose.Goal()
@@ -916,13 +965,13 @@ class MissionPlanner(Node):
 		goal.pose.pose.orientation.z = math.sin(waypoint.yaw_rad * 0.5)
 		goal.pose.pose.orientation.w = math.cos(waypoint.yaw_rad * 0.5)
 
+		# Send Waypoint
 		goal_future = self._navigate_client.send_goal_async(goal)
 		goal_future.add_done_callback(self._goal_response_callback)
-		self._publish_status(
-			f'sending waypoint {index + 1}/{len(self.waypoints)}'
-		)
+		self._publish_status(f'sending waypoint {index + 1}/{len(self.waypoints)}')
 
 	def _goal_response_callback(self, future) -> None:
+		"""Method that runs on Nav2's service response"""
 		goal_handle = future.result()
 		if not goal_handle.accepted:
 			self._running = False
@@ -936,17 +985,11 @@ class MissionPlanner(Node):
 		self._goal_handle = None
 		if self._pause_pending:
 			self._pause_pending = False
-			if self._running and not self._paused:
-				self._send_waypoint(self._active_index)
-			else:
-				self._publish_status(
-					f'paused at waypoint {self._active_index + 1}'
-				)
+			if self._running and not self._paused:	self._send_waypoint(self._active_index)
+			else:									self._publish_status(f'paused at waypoint {self._active_index + 1}')
 			return
 		if self._paused:
-			self._publish_status(
-				f'paused at waypoint {self._active_index + 1}'
-			)
+			self._publish_status(f'paused at waypoint {self._active_index + 1}')
 			return
 		if not self._running:
 			return
@@ -959,43 +1002,34 @@ class MissionPlanner(Node):
 			self._publish_status(f'Nav2 waypoint failed with status {result.status}')
 
 	def _cancel_active_goal(self) -> None:
-		if self._goal_handle is not None:
-			self._goal_handle.cancel_goal_async()
+		if self._goal_handle is not None:	self._goal_handle.cancel_goal_async()
 		self._goal_handle = None
 
 	def command_callback(self, message: String) -> None:
+		"""
+		Method that handles commands
+		"""
 		command = message.data.strip().lower()
 		try:
-			if command == 'create':
-				self.create_waypoints()
+			if   command == 'create':		self.create_waypoints()
 			elif command == 'start':
-				if not self.waypoints:
-					self.create_waypoints()
-				if not self.waypoints:
-					self._publish_status('cannot start: no waypoints')
-					return
+				if not self.waypoints:		self.create_waypoints()
+				if not self.waypoints:		self._publish_status('cannot start: no waypoints'); return	# Second shot in-case create_waypoints fails
 				self._running = True
 				self._paused = False
 				self._pause_pending = False
 				self._active_index = -1
 				self._send_waypoint(0)
 			elif command == 'pause':
-				if not self._running:
-					self._publish_status('mission is not running')
-					return
+				if not self._running:		self._publish_status('mission is not running'); return
 				self._paused = True
 				self._pause_pending = True
 				self._cancel_active_goal()
-				self._publish_status(
-					f'paused at waypoint {self._active_index + 1}'
-				)
+				self._publish_status(f'paused at waypoint {self._active_index + 1}')
 			elif command == 'resume':
-				if not self._running:
-					self._publish_status('mission is not running')
-					return
+				if not self._running:		self._publish_status('mission is not running'); return
 				self._paused = False
-				if not self._pause_pending:
-					self._send_waypoint(self._active_index)
+				if not self._pause_pending:	self._send_waypoint(self._active_index)
 			elif command in ('stop', 'quit', 'exit'):
 				self._cancel_active_goal()
 				self._running = False
@@ -1004,18 +1038,10 @@ class MissionPlanner(Node):
 				self._active_index = -1
 				self._publish_status('mission stopped')
 			elif command == 'status':
-				state = 'paused' if self._paused else (
-					'running' if self._running else 'idle'
-				)
-				self._publish_status(
-					f'{state}: {len(self.waypoints)} waypoints, '
-					f'active={self._active_index + 1}'
-				)
+				state = 'paused' if self._paused else ('running' if self._running else 'idle')
+				self._publish_status(f'{state}: {len(self.waypoints)} waypoints, active={self._active_index + 1}')
 			else:
-				self._publish_status(
-					f'unknown command {message.data!r}; expected create, start, '
-					'pause, resume, stop, or status'
-				)
+				self._publish_status(f'unknown command {message.data!r}; expected create, start, pause, resume, stop, or status')
 		except (OSError, ValueError, KeyError) as error:
 			self._running = False
 			self._paused = False

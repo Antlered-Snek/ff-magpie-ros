@@ -61,13 +61,13 @@ histogram_generator:
     filtered_dir: <LOCATION>/dataset_filtered
     filtered_file_prefix: filtered_detections_run
     histogram_dir: <LOCATION>/dataset_histogram
-    histogram_file_prefix: detection_prize_histogram
+    histogram_file_prefix: detection_density
     tolerance_m: 0.02
     histogram_resolution_m: 0.10
     gaussian_sigma_m: 0.10
     max_histogram_cells: 4000000
     command_topic: /histogram_generator/command
-    histogram_topic: /histogram_generator/prize_grid
+    histogram_topic: /histogram_generator/density_map_path
 
 mqtt_bridge:
   ros__parameters:
@@ -89,12 +89,15 @@ mission_planner:
     map_path: <LOCATION>/map
     slam_map_name: slam_map
     slam_pose_topic: /slam_toolbox/pose
-    reward_topic: /histogram_generator/prize_grid
+    density_update_topic: /histogram_generator/density_map_path
     command_topic: /mission_planner/command
-    status_topic: /mission_planner/status
+    status_topic: /mission_planner/status # For MQTT etc
     waypoints_topic: /mission_planner/waypoints
     navigate_action_name: /navigate_to_pose
+    grabber_topic: /grabber/command
     map_frame_id: map
+    density_map_dir: <LOCATION>/dataset_histogram
+    density_map_name: detection_density
     rover_radius_m: 0.25
     observation_stride: 10
     map_resolution_m: 0.10

@@ -14,8 +14,6 @@ from pathlib import Path
 import numpy as np
 import rclpy
 import yaml
-from ament_index_python.packages import get_package_share_directory
-from nav_msgs.msg import OccupancyGrid
 from rclpy.node import Node
 from scipy.ndimage import gaussian_filter
 from std_msgs.msg import String
@@ -357,8 +355,8 @@ class HistogramGenerator(Node):
 		self.declare_parameter('histogram_file_prefix', 'detection_prize_histogram')
 
 		# Declaring ROS COmmunication Parameters
-		self.declare_parameter('command_topic', '/histogram_generator/command')
-		self.declare_parameter('histogram_topic', '/histogram_generator/prize_grid')
+		self.declare_parameter('command_topic', '')
+		self.declare_parameter('histogram_topic', '')
 
 		# Getting Mission Location Directory
 		mission_file_path = Path(str(self.get_parameter('mission_file').value)).expanduser()
@@ -385,7 +383,7 @@ class HistogramGenerator(Node):
 		command_topic	:str = str(self.get_parameter('command_topic').value)
 
 		# ROS COmmunication
-		self.histogram_publisher = self.create_publisher(OccupancyGrid, histogram_topic, 1)
+		self.histogram_publisher = self.create_publisher(String, histogram_topic, 1)
 		self.command_subscription = self.create_subscription(String, command_topic, self.command_callback,10,)
 
 		# Debug Info
@@ -480,24 +478,10 @@ class HistogramGenerator(Node):
 
 		return new_records
 
-	def _publish_histogram(self, grid: PrizeHistogram) -> None:
-		"""Tailored for RViZ2 Visualization"""
-		message = OccupancyGrid()
-		message.header.stamp = self.get_clock().now().to_msg()
-		message.header.frame_id = grid.frame_id
-		message.info.resolution = grid.resolution
-		message.info.width = grid.width
-		message.info.height = grid.height
-		message.info.origin.position.x = grid.origin_x
-		message.info.origin.position.y = grid.origin_y
-		message.info.origin.orientation.w = 1.0
-		if grid.density.max() > 0:
-			relative_prizes = np.rint(
-				grid.density / grid.density.max() * 100
-			).astype(np.int8)
-			message.data = relative_prizes.ravel(order='C').tolist()
-		else:
-			raise ValueError('cannot publish an empty prize histogram')
+	def _publish_histogram(self, histogram_path: Path) -> None:
+		"""Publish the absolute path to the saved density map."""
+		message = String()
+		message.data = str(histogram_path.resolve())
 		self.histogram_publisher.publish(message)
 
 	def process_datasets(self) -> None:
@@ -555,8 +539,8 @@ class HistogramGenerator(Node):
 		timestamp = datetime.now(UTC).strftime('%Y%m%dT%H%M%S_%fZ')
 		histogram_path = self.histogram_dir / f'{self.histogram_file_prefix}_{timestamp}.npz'
 		save_prize_histogram(grid, histogram_path)
-		self._publish_histogram(grid)
-		self.get_logger().info(f'[Finished 3/4]: Published prize grid ({grid.width}x{grid.height}), and saved {histogram_path}')
+		self._publish_histogram(histogram_path)
+		self.get_logger().info(f'[Finished 3/4]: Published density map path and saved {histogram_path}')
 
 		end_time = time.perf_counter() - start_time
 		self.get_logger().info(f'[Finished 4/4] Data preparation done within {end_time:.2f}s')
