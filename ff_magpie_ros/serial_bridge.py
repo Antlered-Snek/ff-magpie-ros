@@ -145,11 +145,12 @@ class SerialBridge(Node):
 		self._angular:	float = 0.0
 		self._servo:	bool = False
 		self._magnet:	bool = False
+		self._serial_buffer = bytearray()
 		self.printing_serial = bool(self.get_parameter('printing_serial').value)
 
 		self._odometry_publisher = self.create_publisher(Odometry, self.odometry_topic, 10)
 		self._battery_publisher	 = self.create_publisher(Float32MultiArray, self.battery_topic, 10)
-		self.create_subscription(Twist,				self.cmd_vel_topic, self._cmd_vel_callback, 10)
+		self.create_subscription(Twist,				self.cmd_vel_topic, self._cmd_vel_callback, 1)
 		self.create_subscription(Int8MultiArray,	self.grabber_topic, self._grabber_callback, 10)
 		self.create_timer(write_period, self._serial_loop)
 
@@ -224,13 +225,14 @@ class SerialBridge(Node):
 			outgoing = format_outgoing_message(command)
 			self.ser.write(outgoing.encode('ascii'))
 
-			# Reading Serial
-			while self.ser.in_waiting:
-				line = self.ser.readline()
-				if not line:
-					break
+			# Read only bytes already available so a partial line cannot block ROS callbacks.
+			if self.ser.in_waiting:
+				self._serial_buffer.extend(self.ser.read(self.ser.in_waiting))
+			while b'\n' in self._serial_buffer:
+				line, _, remaining = self._serial_buffer.partition(b'\n')
+				self._serial_buffer = bytearray(remaining)
 				try:
-					message_from_serial = parse_incoming_message(line)
+					message_from_serial = parse_incoming_message(bytes(line))
 					self._print_serial_to_console(message_from_serial)
 					self._publish_telemetry(message_from_serial)
 				except (UnicodeDecodeError, ValueError) as error:
@@ -247,6 +249,7 @@ class SerialBridge(Node):
 			except (serial.SerialException, OSError):
 				pass
 			self.ser = None
+			self._serial_buffer.clear()
 
 	def _publish_telemetry(self, telemetry: TelemetryData) -> None:
 		odometry = Odometry()

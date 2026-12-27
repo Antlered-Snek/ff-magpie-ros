@@ -34,16 +34,16 @@ serial_bridge:
     grabber_topic: /grabber/command
     odometry_topic: /odometry/serial
     battery_topic: /battery/telemetry
-    serial_write_period: 0.1
+    serial_write_period: 0.02
 
 pilot_interface:
   ros__parameters:
     cmd_vel_topic: /cmd_vel
     grabber_topic: /grabber/command
     save_map_topic: /map_saver/save
-    linear_speed_ms: 0.3
-    angular_speed_degs: 80.0
-    key_poll_period: 0.02
+    linear_speed_ms: 0.4
+    angular_speed_degs: 100.0
+    key_poll_period: 0.01
     key_repeat_timeout: 0.75  # Terminal input has no key-up events, so this must exceed the initial key-repeat delay
 
 map_saver:

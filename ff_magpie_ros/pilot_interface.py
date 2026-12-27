@@ -66,8 +66,8 @@ class PilotInterface(Node):
 		# Other
 		self.declare_parameter('linear_speed_ms', 0.2)
 		self.declare_parameter('angular_speed_degs', 0.5)
-		self.declare_parameter('key_poll_period', 0.02)
-		self.declare_parameter('key_repeat_timeout', 0.75)
+		self.declare_parameter('key_poll_period', 0.01)
+		self.declare_parameter('key_repeat_timeout', 0.15)
 
 		cmd_vel_topic:	str = str(self.get_parameter('cmd_vel_topic').value)
 		grabber_topic:	str = str(self.get_parameter('grabber_topic').value)
@@ -91,7 +91,7 @@ class PilotInterface(Node):
 		self._key_timeout:		float = key_repeat_timeout
 		self._last_vel_pub_time:float = 0.0
 
-		self._velocity_publisher = self.create_publisher(Twist, cmd_vel_topic, 10)
+		self._velocity_publisher = self.create_publisher(Twist, cmd_vel_topic, 1)
 		self._grabber_publisher	 = self.create_publisher(Int8MultiArray, grabber_topic, 10)
 		self._map_save_publisher = self.create_publisher(Empty, str(self.get_parameter('save_map_topic').value), 10)
 		self.create_timer(poll_period, self._poll_keyboard)
@@ -149,7 +149,7 @@ class PilotInterface(Node):
 			if (
 				self._linear != prev_linear
 				or self._angular != prev_angular
-				or (now - self._last_vel_pub_time) >= 0.05
+				or (now - self._last_vel_pub_time) >= 0.02
 			):
 				velocity_message = Twist()
 				velocity_message.linear.x = self._linear
