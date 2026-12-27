@@ -119,12 +119,12 @@ def get_localization_nodes(context, share_node: dict[str, Node]) -> list:
 		],
 	)
 	map_saver = Node(
-			package='ff_magpie_ros',
-			executable='map_saver',
-			name='map_saver',
-			output='screen',
-			parameters=[cust_params_file],
-		)	
+		package='ff_magpie_ros',
+		executable='map_saver',
+		name='map_saver',
+		output='screen',
+		parameters=[cust_params_file],
+	)
 	share_node['vision_bridge'] = vision_bridge
 
 
@@ -161,10 +161,31 @@ def get_localization_nodes(context, share_node: dict[str, Node]) -> list:
 		output='screen',
 		parameters=[ekf_file],
 	)
+	nav2_lifecycle_manager = Node(
+		package='nav2_lifecycle_manager',
+		executable='lifecycle_manager',
+		name='lifecycle_manager_navigation',
+		output='screen',
+		parameters=[{
+			'use_sim_time': False,
+			'autostart': True,
+			'node_names': [
+				'controller_server',
+				'smoother_server',
+				'planner_server',
+				# 'route_server',
+				'behavior_server',
+				'bt_navigator',
+				# 'waypoint_follower',
+				'velocity_smoother',
+				# 'collision_monitor',
+			],
+		}],
+	)
 
 	return [
 		vision_bridge, lidar_parser, histogram_generator, mqtt_bridge, mission_planner, serial_bridge, 
-		static_laser_tf, map_saver, slam_toolbox, nav2, ekf_node,
+		static_laser_tf, map_saver, slam_toolbox, nav2, ekf_node, nav2_lifecycle_manager,
 	]
 
 
