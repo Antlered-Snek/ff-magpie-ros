@@ -1,7 +1,12 @@
 from collections import deque
 import json
 from types import SimpleNamespace
+from pathlib import Path
 
+import numpy as np
+import pytest
+
+import ff_magpie_ros.mission_planner as mission_planner
 from ff_magpie_ros.mission_planner import DetectedObject, MissionPlanner
 
 
@@ -34,6 +39,80 @@ def test_vision_callback_queues_only_new_map_detections() -> None:
         DetectedObject(id=7, x=1.25, y=-0.5, frame_id='map'),
     ]
     assert planner._found_count == 1
+
+
+@pytest.mark.parametrize('density_map_path', ['', '/missing/density.npz'])
+def test_create_waypoints_falls_back_to_slam_when_density_map_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+    density_map_path: str,
+) -> None:
+    planner = MissionPlanner.__new__(MissionPlanner)
+    planner._running = False
+    planner.map_dir = Path('/tmp/maps')
+    planner.nav2_map_name = 'slam'
+    planner.resolution_m = 1.0
+    planner.range_min_m = 0.0
+    planner.range_max_m = 1.0
+    planner.fov_rad = 1.0
+    planner.heading_deg = []
+    planner.rover_radius_m = 0.1
+    planner.obstacle_threshold = 50
+    planner.treat_unknown_as_blocked = True
+    planner.allow_diagonal = False
+    planner.roi_bounds_m = (0.0, 0.0, 0.0, 0.0)
+    planner.observation_stride = 1
+    planner.cone_offsets = {}
+    planner._latest_pose = None
+    planner.max_waypoints = 10
+    planner.min_marginal_gain = 1e-6
+    planner.density_map_path = density_map_path
+    planner._publish_waypoints = lambda: None
+    planner._publish_status = lambda message: None
+
+    slam_grid = np.array([[0, 0], [0, 0]], dtype=np.int8)
+    free_mask = np.ones((2, 2), dtype=bool)
+    roi_mask = np.ones((2, 2), dtype=bool)
+    captured_density: list[np.ndarray] = []
+
+    monkeypatch.setattr(
+        mission_planner,
+        'get_latest_map_path',
+        lambda map_dir, map_name: Path('/tmp/maps/slam_001.yaml'),
+    )
+    monkeypatch.setattr(
+        mission_planner,
+        'load_slam_map_metadata',
+        lambda path: {'origin': [0.0, 0.0], 'resolution': 1.0},
+    )
+    monkeypatch.setattr(mission_planner, 'load_slam_grid', lambda path: slam_grid)
+    monkeypatch.setattr(mission_planner, 'build_free_mask', lambda *args: free_mask)
+    monkeypatch.setattr(
+        mission_planner,
+        'build_travel_graph',
+        lambda *args: (None, {(0, 0): 0, (0, 1): 1, (1, 0): 2, (1, 1): 3}),
+    )
+    monkeypatch.setattr(mission_planner, 'build_roi_mask', lambda *args: roi_mask)
+    monkeypatch.setattr(mission_planner, 'get_valid_views', lambda *args: [])
+
+    def missing_density(*args: object, **kwargs: object) -> tuple:
+        raise FileNotFoundError
+
+    monkeypatch.setattr(mission_planner, 'load_density_map', missing_density)
+
+    def build_waypoints(*args: object, **kwargs: object) -> list[object]:
+        captured_density.append(np.asarray(args[1]))
+        return [object()]
+
+    monkeypatch.setattr(mission_planner, 'build_ordered_waypoints', build_waypoints)
+
+    planner.create_waypoints()
+
+    assert len(captured_density) == 1
+    np.testing.assert_array_equal(
+        captured_density[0],
+        np.ones((2, 2), dtype=np.float64),
+    )
+    assert len(planner.waypoints) == 1
 
 
 def test_pickup_queue_is_serviced_before_the_next_waypoint() -> None:

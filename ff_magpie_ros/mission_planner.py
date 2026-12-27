@@ -914,7 +914,7 @@ class MissionPlanner(Node):
 		Build the mission plan:
 		1. Load the newest saved SLAM map.
 		2. Inflate obstacles and build a travel graph.
-		3. Align reward data to the SLAM grid.
+		3. Align reward data to the SLAM grid, or use uniform coverage if unavailable.
 		4. Find valid camera views and greedily maximize reward.
 		5. Order views and publish them as Nav2 poses.
 		"""
@@ -957,9 +957,15 @@ class MissionPlanner(Node):
 		origin_x_m = float(origin[0])
 		origin_y_m = float(origin[1])
 		roi_mask = build_roi_mask(grid_height, grid_width, self.resolution_m, origin_x_m, origin_y_m, self.roi_bounds_m)
-		if not self.density_map_path:	raise ValueError('No density map is available yet')
-		self.density_map_path, reward_grid, reward_origin_x_m, reward_origin_y_m, reward_resolution_m = load_density_map(density_map_path=self.density_map_path)
-		density_grid = align_reward_grid( reward_grid, reward_resolution_m, reward_origin_x_m, reward_origin_y_m, grid_height, grid_width, self.resolution_m, origin_x_m, origin_y_m)
+		if self.density_map_path:
+			try:
+				self.density_map_path, reward_grid, reward_origin_x_m, reward_origin_y_m, reward_resolution_m = load_density_map(density_map_path=self.density_map_path)
+				density_grid = align_reward_grid( reward_grid, reward_resolution_m, reward_origin_x_m, reward_origin_y_m, grid_height, grid_width, self.resolution_m, origin_x_m, origin_y_m)
+			except FileNotFoundError:
+				self.density_map_path = ''
+				density_grid = np.ones((grid_height, grid_width), dtype=np.float64)
+		else:
+			density_grid = np.ones((grid_height, grid_width), dtype=np.float64)
 		candidate_views = get_valid_views(free_mask, roi_mask, self.observation_stride, slam_grid, self.cone_offsets, self.heading_deg)
 
 		start_cell_rc = None
