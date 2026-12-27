@@ -773,6 +773,7 @@ class MissionPlanner(Node):
 		self._magnet_active = False
 		self._pickup_timer = None
 		self._pickup_motion_interrupted = False
+		self._nav_wait_started_at = None
 		self._phase = 'idle'
 		self._phase_before_pause = 'idle'
 
@@ -997,12 +998,37 @@ class MissionPlanner(Node):
 		)
 
 	def _send_navigation_goal(self, x: float, y: float, yaw: float, kind: str, description: str) -> None:
-		if not self._navigate_client.wait_for_server(timeout_sec=self.action_wait_timeout_sec):
-			if kind == 'pickup':	self._requeue_active_detection()
+		# if not self._navigate_client.wait_for_server(timeout_sec=self.action_wait_timeout_sec):
+		# 	if kind == 'pickup':	self._requeue_active_detection()
+		# 	self._running = False
+		# 	self._phase = 'error'
+		# 	self._publish_status(f'Nav2 action server unavailable: {self.navigate_action_name}')
+		# 	return
+
+		if not self._navigate_client.server_is_ready():
+			now = self.get_clock().now()
+			if self._nav_wait_started_at is None:
+				self._nav_wait_started_at = now
+				self._phase = 'waiting_for_nav2'
+				self._publish_status(f'Waiting for Nav2 action server: {self.navigate_action_name}')
+				return
+
+			elapsed = (now - self._nav_wait_started_at).nanoseconds / 1e9
+			if elapsed < self.action_wait_timeout_sec:
+				# Let the executor keep spinning and try again on the next timer tick
+				return
+
+			# Timed out cleanly without blocking the node
+			if kind == 'pickup':
+				self._requeue_active_detection()
+			self._nav_wait_started_at = None
 			self._running = False
 			self._phase = 'error'
 			self._publish_status(f'Nav2 action server unavailable: {self.navigate_action_name}')
 			return
+
+		# Server is ready — clear the timer and send the goal immediately
+		self._nav_wait_started_at = None
 
 		self._goal_kind = kind
 		self._goal_target = (x, y, yaw)
