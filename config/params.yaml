@@ -91,6 +91,7 @@ mission_planner:
     go_home_after_waypoints: false # Pickup batches still return home to drop off
     map_path: <LOCATION>/map
     slam_map_name: slam_map
+    nav2_map_name: nav2_map
     slam_pose_topic: /slam_toolbox/pose
     density_update_topic: /histogram_generator/density_map_path
     command_topic: /mission_planner/command

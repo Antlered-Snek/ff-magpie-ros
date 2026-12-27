@@ -620,7 +620,8 @@ class MissionPlanner(Node):
 		# Declaring Map Parameters
 		self.declare_parameter('map_path', '')
 		self.declare_parameter('slam_map_name', 'slam_map')
-		self.declare_parameter('density_dir', '~/.ros/ff_magpie/<LOCATION>/dataset_histogram')
+		self.declare_parameter('nav2_map_name', 'nav2_map')
+		self.declare_parameter('density_dir', '<LOCATION>/dataset_histogram')
 		self.declare_parameter('density_map_name', 'detection_prize_histogram')
 
 		# Declaring ROS Communication Parameters
@@ -689,7 +690,7 @@ class MissionPlanner(Node):
 		self.map_dir = Path(
 			str(self.get_parameter('map_path').value).replace('<LOCATION>', location_dir)
 		).expanduser()
-		self.slam_map_name = str(self.get_parameter('slam_map_name').value)
+		self.nav2_map_name = str(self.get_parameter('nav2_map_name').value)
 		
 		# Initialize density map
 		density_dir		 = str(self.get_parameter('density_dir').value).replace('<LOCATION>', location_dir)
@@ -920,10 +921,10 @@ class MissionPlanner(Node):
 		if self._running:
 			self._stop_mission(publish_status=False)
 
-		slam_map_path = get_latest_map_path(self.map_dir, self.slam_map_name)
+		slam_map_path = get_latest_map_path(self.map_dir, self.nav2_map_name)
 		if slam_map_path is None:
 			raise FileNotFoundError(
-				f"No SLAM map named {self.slam_map_name!r} found in {self.map_dir}"
+				f"No SLAM map named {self.nav2_map_name!r} found in {self.map_dir}"
 			)
 
 		meta = load_slam_map_metadata(slam_map_path)
