@@ -41,8 +41,8 @@ pilot_interface:
     cmd_vel_topic: /cmd_vel
     grabber_topic: /grabber/command
     save_map_topic: /map_saver/save
-    linear_speed_ms: 0.4
-    angular_speed_degs: 100.0
+    linear_speed_ms: 0.5
+    angular_speed_degs: 60.0
     key_poll_period: 0.01
     key_repeat_timeout: 0.75  # Terminal input has no key-up events, so this must exceed the initial key-repeat delay
 
