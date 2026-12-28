@@ -14,6 +14,7 @@ from launch_ros.actions import LoadComposableNodes, Node
 from launch_ros.descriptions import ComposableNode
 from launch_ros.substitutions import FindPackageShare
 
+from nav2_bringup.navigation_launch import get_lifecycle_nodes as get_navigation_nodes
 from ff_magpie_ros.scripts.launch_helpers import get_latest_slam_map_path, launch_maixcam_ssh, launch_nav2_after_slam_pose, launch_lifecycle
 
 
@@ -155,10 +156,19 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 			'child_frame_id': 'laser_frame',
 		}],
 	)
-	load_components = LoadComposableNodes(
-		target_container='localization_container',
-		composable_node_descriptions=[static_laser_tf, slam_toolbox],
-	)
+	nav2_lifecycle_manager = ComposableNode(
+		package="nav2_lifecycle_manager",
+		plugin="nav2_lifecycle_manager::LifecycleManager",
+		name="lifecycle_manager_navigation",
+		parameters=[
+			nav2_params_file,
+			{
+				"use_sim_time": False,
+				"autostart": True,
+				"node_names": list(get_navigation_nodes(context)),
+			},
+		],
+	),
 	nav2 = IncludeLaunchDescription(
 		PythonLaunchDescriptionSource(PathJoinSubstitution([
 			FindPackageShare('nav2_bringup'),
@@ -172,6 +182,10 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 			'use_composition': 'true',
 			'container_name': 'localization_container',
 		}.items(),
+	)
+	load_components = LoadComposableNodes(
+		target_container='localization_container',
+		composable_node_descriptions=[static_laser_tf, slam_toolbox, nav2_lifecycle_manager],
 	)
 	ekf_node = Node(
 		package='robot_localization',
