@@ -6,7 +6,7 @@ from typing import Any
 
 import yaml
 from ament_index_python.packages import get_package_share_directory
-from launch.actions import EmitEvent, ExecuteProcess, RegisterEventHandler
+from launch.actions import EmitEvent, ExecuteProcess, RegisterEventHandler, LogInfo
 from launch.event_handlers import OnProcessExit
 from launch.events import Shutdown, matches_action
 from launch.events.process import ShutdownProcess
@@ -88,24 +88,34 @@ def launch_maixcam_ssh(context: Any, camera_action: Any, params_file_name: str) 
 
 
 def launch_nav2_after_slam_pose(nav2_action: Any) -> list[Any]:
-	"""Start Nav2 only after SLAM publishes its first localized pose."""
-	wait_for_slam_pose = ExecuteProcess(
-		cmd=[
+    """Start Nav2 only after SLAM publishes its first localized pose."""
+    wait_for_slam_pose = ExecuteProcess(
+        cmd=[
             "bash", "-c",
-            "until timeout 5 ros2 topic echo /pose --once >/dev/null 2>&1; do sleep 0.5; done",
+            (
+                "echo '[wait_for_slam_pose] starting'; "
+                "until timeout 5 ros2 topic echo /pose --once >/dev/null; do "
+                "  echo '[wait_for_slam_pose] retry (rc='\"$?\"')'; "
+                "  sleep 0.5; "
+                "done; "
+                "echo '[wait_for_slam_pose] pose received, exiting 0'"
+            ),
         ],
-		output='screen',
-	)
+        output="screen",
+    )
 
-	def start_nav2(event: Any, context: Any) -> list[Any]:
-		if event.returncode == 0:
-			return [nav2_action]
-		return [EmitEvent(event=Shutdown(reason='SLAM Toolbox did not publish /slam_toolbox/pose; Nav2 will not be started.'))]
-
-	return [
-		RegisterEventHandler(OnProcessExit(target_action=wait_for_slam_pose, on_exit=start_nav2)),
-		wait_for_slam_pose,
-	]
+    return [
+        RegisterEventHandler(
+            OnProcessExit(
+                target_action=wait_for_slam_pose,
+                on_exit=[
+                    LogInfo(msg="[launch_nav2_after_slam_pose] OnProcessExit fired"),
+                    nav2_action,
+                ],
+            )
+        ),
+        wait_for_slam_pose,
+    ]
 
 
 def load_location_name(mission_file: Path) -> str:
