@@ -2,105 +2,75 @@ bt_navigator:
   ros__parameters:
     global_frame: map
     robot_base_frame: base_link
-    odom_topic: /odometry/filtered      # EKF output topic
+    odom_topic: /odometry/filtered
     bt_loop_duration: 10
     default_server_timeout: 20
-    # Leave default_nav_to_pose_bt_xml / default_nav_through_poses_bt_xml
-    # to Nav2's built-in BT unless you have a custom XML.
-    plugin_lib_names:
-      - nav2_compute_path_to_pose_action_bt_node
-      - nav2_compute_path_through_poses_action_bt_node
-      - nav2_smooth_path_action_bt_node
-      - nav2_follow_path_action_bt_node
-      - nav2_spin_action_bt_node
-      - nav2_wait_action_bt_node
-      - nav2_back_up_action_bt_node
-      - nav2_clear_costmap_service_bt_node
-      - nav2_is_stuck_condition_bt_node
-      - nav2_goal_reached_condition_bt_node
-      - nav2_goal_updated_condition_bt_node
-      - nav2_transform_available_condition_bt_node
-      - nav2_global_updated_goal_condition_bt_node
-      - nav2_reinitialize_global_localization_service_bt_node
-      - nav2_rate_controller_bt_node
-      - nav2_distance_controller_bt_node
-      - nav2_speed_controller_bt_node
-      - nav2_truncate_path_action_bt_node
-      - nav2_goal_updater_node_bt_node
-      - nav2_recovery_node_bt_node
-      - nav2_pipeline_sequence_bt_node
-      - nav2_round_robin_node_bt_node
-      - nav2_time_expired_condition_bt_node
-      - nav2_path_expiring_timer_condition_bt_node
-      - nav2_distance_traveled_condition_bt_node
-      - nav2_single_trigger_bt_node
-      - nav2_goal_checker_selector_bt_node
-      - nav2_controller_selector_bt_node
-      - nav2_planner_selector_bt_node
-      - nav2_controller_cancel_bt_node
-      - nav2_path_longer_on_approach_bt_node
-      - nav2_wait_cancel_bt_node
-      - nav2_spin_cancel_bt_node
-      - nav2_back_up_cancel_bt_node
+    navigators: ["navigate_to_pose", "navigate_through_poses"]
+    navigate_to_pose:
+      plugin: "nav2_bt_navigator::NavigateToPoseNavigator"
+      enable_groot_monitoring: false
+    navigate_through_poses:
+      plugin: "nav2_bt_navigator::NavigateThroughPosesNavigator"
+      enable_groot_monitoring: false
+
 
 controller_server:
   ros__parameters:
-    controller_frequency: 20.0          # Control loop rate (Hz); match your serial/bridge cadence
+    controller_frequency: 20.0
     odom_topic: /odometry/filtered
-    min_x_velocity_threshold: 0.02      # Ignore tiny linear noise near zero
-    min_y_velocity_threshold: 0.02      # Keep non-holonomic gating predictable
-    min_theta_velocity_threshold: 0.05  # Ignore tiny yaw noise near zero
+    min_x_velocity_threshold: 0.02
+    min_y_velocity_threshold: 0.02
+    min_theta_velocity_threshold: 0.05
     failure_tolerance: 0.3
-    progress_checker_plugins: ["progress_checker"]
+    progress_checker_plugin: "progress_checker"   # Use progress_checker_plugins: ["progress_checker"] on Jazzy+
     goal_checker_plugins: ["general_goal_checker"]
     controller_plugins: ["FollowPath"]
 
     progress_checker:
       plugin: "nav2_controller::SimpleProgressChecker"
-      required_movement_radius: 0.15    # TUNE: min distance moved before flagging "stuck" (m)
-      movement_time_allowance: 15.0     # TUNE: seconds allowed before recovery/abort
+      required_movement_radius: 0.15
+      movement_time_allowance: 15.0
 
     general_goal_checker:
-      stateful: True
+      stateful: true
       plugin: "nav2_controller::SimpleGoalChecker"
-      xy_goal_tolerance: 0.10           # TUNE: wider avoids endless creep/spin loops
-      yaw_goal_tolerance: 0.09          # TUNE: rad (~11.5 deg)
+      xy_goal_tolerance: 0.10
+      yaw_goal_tolerance: 0.20                  # ~11.5 deg
 
     FollowPath:
-      # Wraps RPP so large heading errors force a spin-in-place before driving
       plugin: "nav2_rotation_shim_controller::RotationShimController"
-      primary_controller: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
-      angular_dist_threshold: 0.09      # TUNE: in radians (~5 deg) heading error to trigger spin
-      # angular_disengage_threshold: 0.20 # Jazzy+: hysteresis exit threshold (comment out on Humble)
-      forward_sampling_distance: 0.5    # Look-ahead distance along path used to estimate heading
-      rotate_to_heading_angular_vel: 1.5 # TUNE: spin speed (rad/s) during shim rotation
-      max_angular_accel: 1.5            # TUNE: spin accel cap inside shim
-      simulate_ahead_time: 1.0          # Collision check horizon while spinning
-      rotate_to_goal_heading: false     # Keep false unless you need exact final yaw
-      rotate_to_heading_once: false     # Re-align on replans/new segments
-      closed_loop: true                 # Use odom for shim state tracking
+      angular_dist_threshold: 0.45              # ~25.8 deg
+      forward_sampling_distance: 0.5
+      rotate_to_heading_angular_vel: 0.8
+      max_angular_accel: 1.5
+      simulate_ahead_time: 1.0
+      rotate_to_goal_heading: false
+      rotate_to_heading_once: false
+      closed_loop: true
 
-      # --- Primary Controller (Regulated Pure Pursuit) ---
-      max_linear_vel: 0.7                # Physical linear speed ceiling (m/s)
-      lookahead_dist: 0.45              # TUNE: larger = smoother/wider corners, smaller = tighter
-      min_lookahead_dist: 0.25
-      max_lookahead_dist: 0.75
-      lookahead_time: 1.2
-      use_velocity_scaled_lookahead_dist: false
-      rotate_to_heading_min_angle: 0.09 # Keep aligned with angular_dist_threshold
-      min_approach_linear_velocity: 0.3 # Physical minimum moving speed (m/s)
-      approach_velocity_scaling_dist: 0.6
-      use_collision_detection: true
-      max_allowed_time_to_collision_up_to_heading: 1.0
-      use_regulated_linear_velocity_scaling: true
-      regulated_linear_scaling_min_radius: 0.8
-      regulated_linear_scaling_min_speed: 0.3 # Physical minimum moving speed (m/s)
-      use_cost_regulated_linear_velocity_scaling: true
-      cost_scaling_dist: 0.5            # Should be <= inflation_radius
-      cost_scaling_gain: 1.0
-      inflation_cost_scaling_factor: 3.0 # Match inflation_layer cost_scaling_factor
-      allow_reversing: false            # Keep false for forward-only straight-line PID tuning
-      transform_tolerance: 0.2          # Buffer for serial/EKF TF jitter
+      # Regulated Pure Pursuit
+      primary_controller:
+        plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
+        max_linear_vel: 0.7                   # Rename to max_linear_vel on Lyrical+
+        lookahead_dist: 0.45
+        min_lookahead_dist: 0.25
+        max_lookahead_dist: 0.75
+        lookahead_time: 1.2
+        use_velocity_scaled_lookahead_dist: false
+        use_rotate_to_heading: false              # Handled by RotationShimController
+        min_approach_linear_velocity: 0.3
+        approach_velocity_scaling_dist: 0.6
+        use_collision_detection: true
+        max_allowed_time_to_collision_up_to_carrot: 1.0
+        use_regulated_linear_velocity_scaling: true
+        regulated_linear_scaling_min_radius: 0.8
+        regulated_linear_scaling_min_speed: 0.3
+        use_cost_regulated_linear_velocity_scaling: true
+        cost_scaling_dist: 0.5
+        cost_scaling_gain: 1.0
+        inflation_cost_scaling_factor: 3.0
+        allow_reversing: false
+        transform_tolerance: 0.2
 
 velocity_smoother:
   ros__parameters:
@@ -122,7 +92,7 @@ planner_server:
     expected_planner_frequency: 5.0
     planner_plugins: ["GridBased"]
     GridBased:
-      plugin: "nav2_navfn_planner/NavfnPlanner"
+      plugin: "nav2_navfn_planner::NavfnPlanner"
       tolerance: 0.5
       use_astar: false
       allow_unknown: true
