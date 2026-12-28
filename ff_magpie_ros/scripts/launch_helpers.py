@@ -91,19 +91,16 @@ def launch_nav2_after_slam_pose(nav2_action: Any) -> list[Any]:
 	"""Start Nav2 only after SLAM publishes its first localized pose."""
 	wait_for_slam_pose = ExecuteProcess(
 		cmd=[
-			'bash', '-c',
-			'echo "Waiting for SLAM localization pose before starting Nav2"; '
-			'ros2 topic echo --once /slam_toolbox/pose >/dev/null',
-		],
+            "bash", "-c",
+            "until timeout 5 ros2 topic echo /pose --once >/dev/null 2>&1; do sleep 0.5; done",
+        ],
 		output='screen',
 	)
 
 	def start_nav2(event: Any, context: Any) -> list[Any]:
 		if event.returncode == 0:
 			return [nav2_action]
-		return [EmitEvent(event=Shutdown(
-			reason='SLAM Toolbox did not publish /slam_toolbox/pose; Nav2 will not be started.'
-		))]
+		return [EmitEvent(event=Shutdown(reason='SLAM Toolbox did not publish /slam_toolbox/pose; Nav2 will not be started.'))]
 
 	return [
 		RegisterEventHandler(OnProcessExit(target_action=wait_for_slam_pose, on_exit=start_nav2)),
@@ -154,8 +151,8 @@ def get_latest_slam_map_path(params_file: Path, mission_file: Path, node_name: s
 		)
 	return str(max(map_files, key=lambda path: path.stem).with_suffix('').resolve())
 
-def launch_lifecycle(node_name: str) -> str:
-	return (
+def launch_lifecycle(node_name: str) -> ExecuteProcess:
+	script = (
 		f"while true; do "
 		f"state=$(ros2 lifecycle get {node_name} 2>/dev/null | awk '{{print $1}}'); "
 		f'if [ "$state" = "active" ]; then break; '
@@ -164,4 +161,9 @@ def launch_lifecycle(node_name: str) -> str:
 		f"fi; "
 		f"sleep 0.5; "
 		f"done"
+	)
+
+	return ExecuteProcess(
+		cmd=["bash", "-c", script],
+		output="screen",
 	)

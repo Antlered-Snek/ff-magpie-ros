@@ -191,14 +191,8 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 def get_localization_scripts(context, share_node: dict[str, Any]) -> list:
 	"""Launch the external MaixCAM SSH session and Nav2, SLAM Toolbox, EKF lifecycles when localization starts."""
 	ssh_script = launch_maixcam_ssh(context, share_node["vision_bridge"], 'cust_params_file')
-	ekf_start = ExecuteProcess(
-		cmd=["bash", "-c", launch_lifecycle("/ekf_filter_node")],
-		output="screen",
-	)
-	slam_start = ExecuteProcess(
-		cmd=["bash", "-c", launch_lifecycle("/slam_toolbox")],
-		output="screen",
-	)
+	ekf_start  = launch_lifecycle("/ekf_filter_node")
+	slam_start = launch_lifecycle("/slam_toolbox")
 	nav2_start = launch_nav2_after_slam_pose(share_node["nav2"])
 	return [*ssh_script, ekf_start, slam_start, *nav2_start]
 
