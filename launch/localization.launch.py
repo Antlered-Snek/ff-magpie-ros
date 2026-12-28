@@ -177,19 +177,25 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 
 
 def get_localization_scripts(context, share_node: dict[str, Any]) -> list:
-	"""Launch the external MaixCAM SSH session when localization starts."""
-	ssh_script = launch_maixcam_ssh(context, share_node['vision_bridge'], 'cust_params_file')
-	ekf_start = ExecuteProcess(
-		cmd=[
-			'bash', '-c',
-			'until ros2 lifecycle set /ekf_filter_node configure; do sleep 0.5; done && '
-			'ros2 lifecycle set /ekf_filter_node activate'
-		],
-		output='screen',
-	)
-	nav2_start = launch_nav2_after_slam_pose(share_node['nav2'])
+	"""Launch the external MaixCAM SSH session and Nav2, SLAM Toolbox, EKF lifecycles when localization starts."""
+	cust_params_file = LaunchConfiguration("cust_params_file")
+	ssh_script = launch_maixcam_ssh(context, share_node["vision_bridge"], cust_params_file)
 
-	return [*ssh_script, ekf_start, *nav2_start]
+	lifecycle_start = ExecuteProcess(
+		cmd=[
+			"bash", "-c",
+			(
+				"until ros2 lifecycle set /ekf_filter_node configure; do sleep 0.5; done && "
+				"ros2 lifecycle set /ekf_filter_node activate && "
+				"until ros2 lifecycle set /slam_toolbox configure; do sleep 0.5; done && "
+				"ros2 lifecycle set /slam_toolbox activate"
+			),
+		],
+		output="screen",
+	)
+
+	nav2_start = launch_nav2_after_slam_pose(share_node["nav2"])
+	return [*ssh_script, lifecycle_start, *nav2_start]
 
 
 def generate_launch_description() -> LaunchDescription:
