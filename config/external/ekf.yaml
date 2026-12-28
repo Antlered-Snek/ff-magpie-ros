@@ -1,9 +1,10 @@
 ekf_filter_node:
   ros__parameters:
-    frequency: 30.0
-    sensor_timeout: 0.2
+    frequency: 15.0
+    sensor_timeout: 0.1
     two_d_mode: true
     publish_tf: true
+    smooth_lagged_data: false
 
     map_frame: map
     odom_frame: odom
@@ -19,4 +20,4 @@ ekf_filter_node:
       false, false, false
     ]
     odom0_differential: false
-    odom0_queue_size: 10
+    odom0_queue_size: 2

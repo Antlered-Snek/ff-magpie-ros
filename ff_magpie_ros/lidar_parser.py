@@ -147,7 +147,7 @@ class LidarParser(Node):
 		except (serial.SerialException, OSError) as error:
 			if (self._serial_is_connected):
 				self._serial_is_connected = False
-				self.get_logger().warn(f'{error}\nSerial device {self.port} disconnected. Reconnecting:...')
+				self.get_logger().warning(f'{error}\nSerial device {self.port} disconnected. Reconnecting:...')
 			else:
 				self.get_logger().info(f"{RED}Waiting for {self.port} ...{RESET}")
 			return False

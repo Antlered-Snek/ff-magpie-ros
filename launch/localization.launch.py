@@ -10,7 +10,8 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
-from launch_ros.actions import Node
+from launch_ros.actions import LoadComposableNodes, Node
+from launch_ros.descriptions import ComposableNode
 from launch_ros.substitutions import FindPackageShare
 
 from ff_magpie_ros.scripts.launch_helpers import get_latest_slam_map_path, launch_maixcam_ssh, launch_nav2_after_slam_pose, launch_lifecycle
@@ -109,17 +110,6 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 		# output='screen',
 		parameters=[cust_params_file],
 	)
-	static_laser_tf = Node(
-		package='tf2_ros',
-		executable='static_transform_publisher',
-		name='static_laser_tf',
-		# output='screen',
-		arguments=[
-			'--x', '0', '--y', '0', '--z', '0',
-			'--roll', '0', '--pitch', '0', '--yaw', '0',
-			'--frame-id', 'base_link', '--child-frame-id', 'laser_frame',
-		],
-	)
 	map_saver = Node(
 		package='ff_magpie_ros',
 		executable='map_saver',
@@ -131,18 +121,43 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 
 
 	# External Nodes
+	component_container = Node(
+		package='rclcpp_components',
+		executable='component_container_mt',
+		name='localization_container',
+		output='screen',
+	)
 	slam_parameters = [slam_params_file]
 	if slam_map_file:
 		slam_parameters.append({
 			'map_file_name': slam_map_file,
 			'map_start_pose': [0.0, 0.0, 0.0],	# [ x, y, yaw ]   /   [ meter, meter, rad ]
 		})
-	slam_toolbox = Node(
+	slam_toolbox = ComposableNode(
 		package='slam_toolbox',
-		executable='localization_slam_toolbox_node',
+		plugin='slam_toolbox::LocalizationSlamToolbox',
 		name='slam_toolbox',
-		output='screen',
 		parameters=[*slam_parameters, {'use_sim_time': False}],
+	)
+	static_laser_tf = ComposableNode(
+		package='tf2_ros',
+		plugin='tf2_ros::StaticTransformBroadcasterNode',
+		name='static_laser_tf',
+		parameters=[{
+			'translation.x': 0.0,
+			'translation.y': 0.0,
+			'translation.z': 0.0,
+			'rotation.x': 0.0,
+			'rotation.y': 0.0,
+			'rotation.z': 0.0,
+			'rotation.w': 1.0,
+			'frame_id': 'base_link',
+			'child_frame_id': 'laser_frame',
+		}],
+	)
+	load_components = LoadComposableNodes(
+		target_container='localization_container',
+		composable_node_descriptions=[static_laser_tf, slam_toolbox],
 	)
 	nav2 = IncludeLaunchDescription(
 		PythonLaunchDescriptionSource(PathJoinSubstitution([
@@ -154,6 +169,8 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 			'params_file': nav2_params_file,
 			'use_sim_time': 'false',
 			'autostart': 'true',
+			'use_composition': 'true',
+			'container_name': 'localization_container',
 		}.items(),
 	)
 	ekf_node = Node(
@@ -167,7 +184,7 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 
 	return [
 		vision_bridge, lidar_parser, histogram_generator, mqtt_bridge, mission_planner, serial_bridge, 
-		static_laser_tf, map_saver, slam_toolbox, ekf_node,
+		component_container, map_saver, load_components, ekf_node,
 	]
 
 

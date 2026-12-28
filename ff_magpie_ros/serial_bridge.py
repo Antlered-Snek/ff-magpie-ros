@@ -236,9 +236,8 @@ class SerialBridge(Node):
 					self._print_serial_to_console(message_from_serial)
 					self._publish_telemetry(message_from_serial)
 				except (UnicodeDecodeError, ValueError) as error:
-					self.get_logger().warning(
-						f'Ignoring invalid serial telemetry: {error}'
-					)
+					# self.get_logger().warning(f'Ignoring invalid serial telemetry: {error}') # Too Annoying
+					pass
 		except (serial.SerialException, OSError) as error:
 			self.get_logger().warning(
 				f'Lost serial connection to {self.port}: {error}; '
