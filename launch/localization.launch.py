@@ -88,6 +88,7 @@ def make_localization_composable_nodes(container_name: str, nav2_params_file, sl
 
     container = ComposableNodeContainer(
         package="rclcpp_components",
+        namespace='',
         executable="component_container_mt",
         name=container_name,
         output="screen",
