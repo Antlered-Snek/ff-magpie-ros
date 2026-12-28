@@ -10,7 +10,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
-from launch_ros.actions import LoadComposableNodes, Node
+from launch_ros.actions import LoadComposableNodes, ComposableNodeContainer, Node
 from launch_ros.descriptions import ComposableNode
 from launch_ros.substitutions import FindPackageShare
 
@@ -59,6 +59,48 @@ def get_localization_arguments() -> list:
 	return [cust_params_file, mission_file, ekf_file, slam_params_file, slam_map_file, nav2_params_file]
 
 
+def make_localization_composable_nodes(container_name: str, nav2_params_file, slam_parameters, active_nav2_nodes: list[str]) -> list:
+    static_laser_tf = ComposableNode(
+        package="tf2_ros",
+        plugin="tf2_ros::StaticTransformBroadcasterNode",
+        name="static_laser_tf",
+        parameters=[{
+            "translation.x": 0.0, "translation.y": 0.0, "translation.z": 0.0,
+            "rotation.x": 0.0, "rotation.y": 0.0, "rotation.z": 0.0, "rotation.w": 1.0,
+            "frame_id": "base_link", "child_frame_id": "laser_frame",
+        }],
+    )
+    slam_toolbox = ComposableNode(
+        package="slam_toolbox",
+        plugin="slam_toolbox::LocalizationSlamToolbox",
+        name="slam_toolbox",
+        parameters=[*slam_parameters, {"use_sim_time": False}],
+    )
+    nav2_lifecycle_manager = ComposableNode(
+        package="nav2_lifecycle_manager",
+        plugin="nav2_lifecycle_manager::LifecycleManager",
+        name="lifecycle_manager_navigation",
+        parameters=[
+            nav2_params_file,
+            {"use_sim_time": False, "autostart": True, "node_names": active_nav2_nodes},
+        ],
+    )
+
+    container = ComposableNodeContainer(
+        package="rclcpp_components",
+        executable="component_container_mt",
+        name=container_name,
+        output="screen",
+        composable_node_descriptions=[],
+    )
+    load_all = LoadComposableNodes(
+        target_container=container_name,
+        composable_node_descriptions=[static_laser_tf, slam_toolbox, nav2_lifecycle_manager],
+    )
+
+    return container, load_all
+
+
 def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 	"""Create robot and SLAM nodes and share the Nav2 launch action."""
 	cust_params_file  = LaunchConfiguration('cust_params_file')	# Different name because Nav2's override
@@ -67,6 +109,13 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 	slam_params_file  = LaunchConfiguration('slam_params_file')
 	slam_map_file	  = LaunchConfiguration('slam_map_file').perform(context).strip()
 	nav2_params_file  = LaunchConfiguration('nav2_params_file')
+
+	skip_nodes = {"route_server", "docking_server", "following_server", "waypoint_follower", "collision_monitor"}
+	active_nav2_nodes: list = [
+		name for name in get_navigation_nodes(context)
+		if name not in skip_nodes
+	]
+	container_name: str = 'localization_container'
 
 	# Custom Nodes
 	vision_bridge = Node(
@@ -111,64 +160,24 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 		# output='screen',
 		parameters=[cust_params_file],
 	)
-	map_saver = Node(
-		package='ff_magpie_ros',
-		executable='map_saver',
-		name='map_saver',
-		output='screen',
-		parameters=[cust_params_file],
-	)
+	# map_saver = Node(
+	# 	package='ff_magpie_ros',
+	# 	executable='map_saver',
+	# 	name='map_saver',
+	# 	output='screen',
+	# 	parameters=[cust_params_file],
+	# )
 	share_node['vision_bridge'] = vision_bridge
 
 
 	# External Nodes
-	component_container = Node(
-		package='rclcpp_components',
-		executable='component_container_mt',
-		name='localization_container',
-		output='screen',
-	)
 	slam_parameters = [slam_params_file]
 	if slam_map_file:
 		slam_parameters.append({
 			'map_file_name': slam_map_file,
 			'map_start_pose': [0.0, 0.0, 0.0],	# [ x, y, yaw ]   /   [ meter, meter, rad ]
 		})
-	slam_toolbox = ComposableNode(
-		package='slam_toolbox',
-		plugin='slam_toolbox::LocalizationSlamToolbox',
-		name='slam_toolbox',
-		parameters=[*slam_parameters, {'use_sim_time': False}],
-	)
-	static_laser_tf = ComposableNode(
-		package='tf2_ros',
-		plugin='tf2_ros::StaticTransformBroadcasterNode',
-		name='static_laser_tf',
-		parameters=[{
-			'translation.x': 0.0,
-			'translation.y': 0.0,
-			'translation.z': 0.0,
-			'rotation.x': 0.0,
-			'rotation.y': 0.0,
-			'rotation.z': 0.0,
-			'rotation.w': 1.0,
-			'frame_id': 'base_link',
-			'child_frame_id': 'laser_frame',
-		}],
-	)
-	nav2_lifecycle_manager = ComposableNode(
-		package="nav2_lifecycle_manager",
-		plugin="nav2_lifecycle_manager::LifecycleManager",
-		name="lifecycle_manager_navigation",
-		parameters=[
-			nav2_params_file,
-			{
-				"use_sim_time": False,
-				"autostart": True,
-				"node_names": list(get_navigation_nodes(context)),
-			},
-		],
-	),
+	composable_nodes = make_localization_composable_nodes(container_name, nav2_params_file, slam_parameters, active_nav2_nodes)
 	nav2 = IncludeLaunchDescription(
 		PythonLaunchDescriptionSource(PathJoinSubstitution([
 			FindPackageShare('nav2_bringup'),
@@ -180,12 +189,8 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 			'use_sim_time': 'false',
 			'autostart': 'true',
 			'use_composition': 'true',
-			'container_name': 'localization_container',
+			'container_name': container_name,
 		}.items(),
-	)
-	load_components = LoadComposableNodes(
-		target_container='localization_container',
-		composable_node_descriptions=[static_laser_tf, slam_toolbox, nav2_lifecycle_manager],
 	)
 	ekf_node = Node(
 		package='robot_localization',
@@ -196,9 +201,9 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 	)
 	share_node['nav2'] = nav2
 
-	return [
-		vision_bridge, lidar_parser, histogram_generator, mqtt_bridge, mission_planner, serial_bridge, 
-		component_container, map_saver, load_components, ekf_node,
+	return [ 
+		*composable_nodes, ekf_node,
+		vision_bridge, lidar_parser, serial_bridge, histogram_generator, mission_planner, mqtt_bridge
 	]
 
 

@@ -22,6 +22,7 @@ lidar_parser:
     #serial_port: /dev/ttyUSB0
     serial_baud: 230400
     lidarscan_topic: /scan
+    frame_id: laser_frame
 
 serial_bridge:
   ros__parameters:

@@ -125,28 +125,13 @@ def launch_nav2_after_slam_pose(nav2_action: Any) -> list[Any]:
         sys.exit(1)
         """
     ).strip()
-
-    wait_for_slam_pose = ExecuteProcess(
-        cmd=["python3", "-c", wait_script],
-        output="screen",
-    )
-
+    wait_for_slam_pose = ExecuteProcess(cmd=["python3", "-c", wait_script], output="screen")
     def start_nav2(event: Any, context: Any) -> list[Any]:
-        if event.returncode == 0:
-            return [nav2_action]
-        return [
-            EmitEvent(
-                event=Shutdown(
-                    reason="Stopped before receiving /pose; Nav2 was not started."
-                )
-            )
-        ]
-
+        if event.returncode == 0:	return [nav2_action]
+        return [EmitEvent(event=Shutdown(reason="Stopped before receiving /pose; Nav2 was not started."))]
     return [
         wait_for_slam_pose,
-        RegisterEventHandler(
-            OnProcessExit(target_action=wait_for_slam_pose, on_exit=start_nav2)
-        ),
+        RegisterEventHandler(OnProcessExit(target_action=wait_for_slam_pose, on_exit=start_nav2)),
     ]
 
 

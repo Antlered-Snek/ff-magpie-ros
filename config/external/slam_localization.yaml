@@ -13,7 +13,7 @@ slam_toolbox:
     scan_topic: /scan
     use_map_saver: false
     mode: localization
-    map_file_name: ~/.ros/ff_magpie/test-room/map/slam_map
+    map_file_name: /home/<user>/.ros/ff_magpie/test-room/map/slam_map
     map_start_pose: [0.0, 0.0, 0.0]
     map_start_at_dock: false
 
@@ -33,13 +33,13 @@ slam_toolbox:
 
     use_scan_matching: true
     use_scan_barycenter: true
-    minimum_travel_distance: 0.5
-    minimum_travel_heading: 0.5
+    minimum_travel_distance: 0.3
+    minimum_travel_heading: 0.35
     check_min_dist_and_heading_precisely: false
-    scan_buffer_size: 10
+    scan_buffer_size: 5
     scan_buffer_maximum_scan_distance: 10.0
-    link_match_minimum_response_fine: 0.1
-    link_scan_maximum_distance: 1.5
+    link_match_minimum_response_fine: 0.5
+    link_scan_maximum_distance: 2.0
     loop_search_maximum_distance: 3.0
     do_loop_closing: false
     loop_match_minimum_chain_size: 10
@@ -48,20 +48,20 @@ slam_toolbox:
     loop_match_minimum_response_fine: 0.45
 
     correlation_search_space_dimension: 0.5
-    correlation_search_space_resolution: 0.01
-    correlation_search_space_smear_deviation: 0.1
+    correlation_search_space_resolution: 0.05
+    correlation_search_space_smear_deviation: 0.15
 
     loop_search_space_dimension: 8.0
-    loop_search_space_resolution: 0.05
-    loop_search_space_smear_deviation: 0.03
+    loop_search_space_resolution: 0.10
+    loop_search_space_smear_deviation: 0.05
 
     distance_variance_penalty: 0.5
-    angle_variance_penalty: 1.0
+    angle_variance_penalty: 0.5
     fine_search_angle_offset: 0.00349
-    coarse_search_angle_offset: 0.349
+    coarse_search_angle_offset: 0.70
     coarse_angle_resolution: 0.0349
-    minimum_angle_penalty: 0.9
+    minimum_angle_penalty: 0.5
     minimum_distance_penalty: 0.5
     use_response_expansion: true
     min_pass_through: 2
-    occupancy_threshold: 0.1
+    occupancy_threshold: 0.25

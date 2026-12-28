@@ -25,17 +25,42 @@ RESET	= "\033[0m"
 # Configs
 PACKET_HEADER = 0x54
 PACKET_VERSION_LENGTH = 0x2C
+HEADER_BYTES = bytes((PACKET_HEADER, PACKET_VERSION_LENGTH))
 POINTS_PER_PACKET = 12
+INV_INTERVALS = 1.0 / (POINTS_PER_PACKET - 1)
 POINT_FREQUENCY_HZ = 4500
+MAX_SPAN_FACTOR = POINTS_PER_PACKET / POINT_FREQUENCY_HZ * 1.5 * 100.0
 PACKET_SIZE = 47
 SCAN_SIZE = 360
 RANGE_MIN = 0.02
 RANGE_MAX = 12.0
+RANGE_MIN_MM = int(RANGE_MIN * 1000)
+RANGE_MAX_MM = int(RANGE_MAX * 1000)
 SERIAL_RETRY_INTERVAL = 2.0
+POLL_INTERVAL = 0.01
+INF = float("inf")
+ANGLE_INCREMENT = (2.0 * math.pi) / SCAN_SIZE
+ANGLE_MAX = math.radians(SCAN_SIZE - 1)
+
+
+# Single compiled unpacker for bytes [2:46] (44 bytes total):
+# speed_dps, start_angle, 12 * (distance_mm, intensity), end_angle, timestamp_ms
+PACKET_STRUCT = struct.Struct("<HH" + "HB" * POINTS_PER_PACKET + "HH")
+
+
+def _build_crc8_table() -> tuple[int, ...]:
+	table = []
+	for i in range(256):
+		crc = i
+		for _ in range(8):
+			crc = ((crc << 1) ^ 0x4D) & 0xFF if (crc & 0x80) else (crc << 1) & 0xFF
+		table.append(crc)
+	return tuple(table)
+CRC8_TABLE = _build_crc8_table()
 
 
 # Functions and Dataclasses
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class LD06Packet:
 	speed_dps: int
 	start_angle_deg: float
@@ -44,52 +69,44 @@ class LD06Packet:
 	points: tuple[tuple[int, int], ...]
 
 
-def ld06_crc8(data: bytes) -> int:
-	"""Calculate the LD06 CRC-8 using polynomial 0x4D and an initial value of 0."""
+def ld06_crc8(buf: memoryview) -> int:
+	"""Compute LD06 CRC-8 (poly 0x4D, init 0x00) using a 256-entry lookup table."""
 	crc = 0
-	for value in data:
-		crc ^= value
-		for _ in range(8):
-			if crc & 0x80:
-				crc = ((crc << 1) ^ 0x4D) & 0xFF
-			else:
-				crc = (crc << 1) & 0xFF
+	table = CRC8_TABLE
+	for value in buf:
+		crc = table[crc ^ value]
 	return crc
 
 
-def parse_ld06_packet(data: bytes) -> LD06Packet | None:
+def parse_ld06_packet(data: bytes | bytearray | memoryview) -> LD06Packet | None:
 	"""Decode a complete, CRC-checked LD06 packet; return None if invalid."""
+	if (
+		len(data) != PACKET_SIZE
+		or data[0] != PACKET_HEADER
+		or data[1] != PACKET_VERSION_LENGTH
+		or ld06_crc8(data[:-1]) != data[-1]
+	):
+		return None
 
-	# Return if there's something wrong with the message
-	is_wrong_packet_size:bool = (len(data)  != PACKET_SIZE)
-	is_wrong_head_byte0	:bool = (data[0] != PACKET_HEADER)
-	is_wrong_vers_byte1	:bool= (data[1] != PACKET_VERSION_LENGTH)
-	is_corrupted		:bool= (ld06_crc8(data[:-1]) != data[-1])
-	if (is_wrong_packet_size or is_wrong_head_byte0 or is_wrong_vers_byte1 or is_corrupted): return None
+	fields = PACKET_STRUCT.unpack_from(data, 2)
+	speed_dps = fields[0]
+	start_angle = fields[1]
+	end_angle = fields[26]
+	timestamp_ms = fields[27]
 
-	# Unpack data
-	speed_dps, start_angle = struct.unpack_from('<HH', data, 2)
-	end_angle, timestamp_ms = struct.unpack_from('<HH', data, 42)
 	if start_angle >= 36000 or end_angle >= 36000:
 		return None
+
 	angle_span = (end_angle - start_angle) % 36000
-	maximum_angle_span = (
-		speed_dps * POINTS_PER_PACKET / POINT_FREQUENCY_HZ * 1.5 * 100
-	)
-	if angle_span > maximum_angle_span:
+	if angle_span > speed_dps * MAX_SPAN_FACTOR:
 		return None
 
-	# Get points
-	points = tuple(
-		struct.unpack_from('<HB', data, 6 + point_index * 3)
-		for point_index in range(POINTS_PER_PACKET)
-	)
+	points = tuple(zip(fields[2:26:2], fields[3:26:2]))
 
-	# Return Confirmed Clean Packet
 	return LD06Packet(
 		speed_dps=speed_dps,
-		start_angle_deg=start_angle / 100.0,
-		end_angle_deg=end_angle / 100.0,
+		start_angle_deg=start_angle * 0.01,
+		end_angle_deg=end_angle * 0.01,
 		timestamp_ms=timestamp_ms,
 		points=points,
 	)
@@ -106,11 +123,13 @@ class LidarParser(Node):
 		self.declare_parameter('serial_port', '/dev/ttyACM0')
 		self.declare_parameter('serial_baud', 230400)
 		self.declare_parameter('lidarscan_topic', '')
+		self.declare_parameter('frame_id', '')
 		
 		# Getting Serial Parameters as properties
 		self.port = str(self.get_parameter('serial_port').value)
 		self.baud = int(self.get_parameter('serial_baud').value)
 		self.lidarscan_topic = str(self.get_parameter('lidarscan_topic').value)
+		self.frame_id		 = str(self.get_parameter("frame_id").value)
 		
 		# Make sure serial parameters exist
 		if not self.port:	raise ValueError('serial_port must not be empty')
@@ -124,13 +143,22 @@ class LidarParser(Node):
 
 		# Private Lidar Variables
 		self._serial_buffer = bytearray()
-		self._ranges = [float('inf')] * SCAN_SIZE
+		self._ranges = [INF] * SCAN_SIZE
 		self._last_angle_deg: float | None = None
 		self._has_seen_wrap = False
+
+		# Reuse static fields of LaserScan across publications.
+		self._scan_msg = LaserScan()
+		self._scan_msg.header.frame_id = self.frame_id
+		self._scan_msg.angle_min = 0.0
+		self._scan_msg.angle_max = ANGLE_MAX
+		self._scan_msg.angle_increment = ANGLE_INCREMENT
+		self._scan_msg.range_min = RANGE_MIN
+		self._scan_msg.range_max = RANGE_MAX
 		
 		# ROS Communication
 		self.publisher_ = self.create_publisher(LaserScan, self.lidarscan_topic, 10)
-		self.timer = self.create_timer(0.1, self.read_serial_loop)
+		self.timer = self.create_timer(POLL_INTERVAL, self.read_serial_loop)
 
 		# Debug Display
 		self.get_logger().info(f'Connecting to serial device {self.port}: ')
@@ -158,10 +186,8 @@ class LidarParser(Node):
 
 	def read_serial_loop(self) -> None:
 		"""Read and validate LD06 packets, publishing each completed revolution."""
-		if self.ser is None and not self._connect_serial():
-			return
-		if self.ser is None:
-			return
+		if self.ser is None and not self._connect_serial():	return
+		if self.ser is None:								return
 
 		try:
 			bytes_available = self.ser.in_waiting
@@ -177,81 +203,85 @@ class LidarParser(Node):
 			self.ser = None
 			self._last_connection_attempt = time.monotonic()
 			self._serial_buffer.clear()
-			self._ranges = [float('inf')] * SCAN_SIZE
+			self._ranges = [INF] * SCAN_SIZE
 			self._last_angle_deg = None
 			self._has_seen_wrap = False
 			return
 
+		# Variables on next step
+		buf		= self._serial_buffer
+		buf_len = len(buf)
+		offset	= 0
+		view	= memoryview(buf)
+		packet	= None
+
 		# Constant Booleans
-		header_has_negative_index	:bool = lambda: (header_index < 0)
-		header_is_none_zero			:bool = lambda: (header_index > 0)
-		buffer_only_contains_header	:bool = lambda: (len(self._serial_buffer) < 2)
-		byte_is_not_version_length	:bool = lambda: (self._serial_buffer[1] != PACKET_VERSION_LENGTH)
-		buffer_is_shorter_than_msg	:bool = lambda: (len(self._serial_buffer) < PACKET_SIZE)
+		header_has_negative_index	= lambda: (header_index < 0)
+		buffer_is_shorter_than_msg	= lambda: (buf_len - offset <  PACKET_SIZE)
+		buffer_is_longer_than_msg	= lambda: (buf_len - offset >= PACKET_SIZE)
+		packet_is_invalid			= lambda: (packet is None)
 
 		# Iterate through the serial buffer in FIFO order.
-		while True:
+		while buffer_is_longer_than_msg():
 			# Find the oldest packet header and discard bytes before it.
-			header_index = self._serial_buffer.find(bytes((PACKET_HEADER,)))
+			header_index = buf.find(HEADER_BYTES, offset)
 			if header_has_negative_index():
-				self._serial_buffer.clear()
-				return
-			if header_is_none_zero():
-				del self._serial_buffer[:header_index]	# deletes data from before the selected header index
+				offset = buf_len - 1 if buf[-1] == PACKET_HEADER else buf_len
+				break
 
-			# Verify version length (byte 1) of seleted header
-			if buffer_only_contains_header():
-				return
-			if byte_is_not_version_length():
-				del self._serial_buffer[0]				# deletes selected header if byte 1 isn't a version_length
-				continue
+			offset = header_index
 			if buffer_is_shorter_than_msg():
-				return
+				break
 
-			# Validate and process one packet.
-			packet = parse_ld06_packet(bytes(self._serial_buffer[:PACKET_SIZE]))
-			if packet is None:
-				del self._serial_buffer[0]				# deletes selected header if parsed data is corrupted
+			# Validate and process one packet
+			packet = parse_ld06_packet(view[offset: offset + PACKET_SIZE])
+			if packet_is_invalid():
+				offset += 1
 				continue
 
-			# Delete the entire serial buffer and processes the packet
-			del self._serial_buffer[:PACKET_SIZE]
+			offset += PACKET_SIZE
 			self._process_packet(packet)
+		
+		# Clean up
+		view.release()
+		if offset > 0:	del buf[:offset]
+		
 
 	def _process_packet(self, packet: LD06Packet) -> None:
 		"""Add a packet's interpolated measurements to the current scan."""
 		angle_span = (packet.end_angle_deg - packet.start_angle_deg) % 360.0
-		for point_index, point in enumerate(packet.points):
-			distance_mm = point[0]
-			angle_deg = ( packet.start_angle_deg + angle_span * point_index / (POINTS_PER_PACKET - 1) ) % 360.0
+		step_deg = angle_span * INV_INTERVALS
+		last_angle = self._last_angle_deg
+		ranges = self._ranges
 
-			is_wrapping: bool = (self._last_angle_deg is not None) and (self._last_angle_deg - angle_deg > 180.0)
-			if is_wrapping:
+		for point_index, (distance_mm, _) in enumerate(packet.points):
+			angle_deg = (packet.start_angle_deg + step_deg * point_index) % 360.0
+
+			if last_angle is not None and (last_angle - angle_deg) > 180.0:
 				if self._has_seen_wrap:
 					self._publish_scan(packet.speed_dps)
-				self._ranges = [float('inf')] * SCAN_SIZE
+					ranges = [INF] * SCAN_SIZE
+					self._ranges = ranges
 				self._has_seen_wrap = True
 
-			if distance_mm > 0:
-				distance_m = distance_mm / 1000.0
-				if RANGE_MIN <= distance_m <= RANGE_MAX:
-					idx = -(int(round(angle_deg))) % SCAN_SIZE	# Added negative because SLAM Map was mirrored
-					self._ranges[idx] = distance_m
-			self._last_angle_deg = angle_deg
+			if RANGE_MIN_MM <= distance_mm <= RANGE_MAX_MM:
+				# Negated because the SLAM map was mirrored.
+				idx = -int(angle_deg + 0.5) % SCAN_SIZE
+				ranges[idx] = distance_mm * 0.001
+
+			last_angle = angle_deg
+
+		self._last_angle_deg = last_angle
+
 
 	def _publish_scan(self, speed_dps: int) -> None:
-		"""Publish the completed 360-degree scan."""
-		scan_msg = LaserScan()
+		"""Publish the completed 360-degree scan"""
+		scan_msg = self._scan_msg
 		scan_msg.header.stamp = self.get_clock().now().to_msg()
-		scan_msg.header.frame_id = 'laser_frame'
-		scan_msg.angle_min = 0.0
-		scan_msg.angle_max = math.radians(SCAN_SIZE - 1)
-		scan_msg.angle_increment = (2.0 * math.pi) / SCAN_SIZE
-		scan_msg.scan_time = 360.0 / speed_dps if speed_dps > 0 else 0.1
-		scan_msg.time_increment = scan_msg.scan_time / SCAN_SIZE
-		scan_msg.range_min = RANGE_MIN
-		scan_msg.range_max = RANGE_MAX
-		scan_msg.ranges = self._ranges.copy()
+		scan_time = 360.0 / speed_dps if speed_dps > 0 else 0.1
+		scan_msg.scan_time = scan_time
+		scan_msg.time_increment = scan_time / SCAN_SIZE
+		scan_msg.ranges = self._ranges
 		self.publisher_.publish(scan_msg)
 
 
