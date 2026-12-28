@@ -2,16 +2,23 @@
 
 
 from pathlib import Path
+from typing import Any
+
 from ament_index_python.packages import get_package_share_path
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction, ExecuteProcess
+from launch.actions import (
+	DeclareLaunchArgument,
+	ExecuteProcess,
+	IncludeLaunchDescription,
+	OpaqueFunction,
+)
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
-from ff_magpie_ros.scripts.launch_helpers import launch_maixcam_ssh, get_latest_slam_map_path
+from ff_magpie_ros.scripts.launch_helpers import get_latest_slam_map_path, launch_maixcam_ssh, launch_nav2_after_slam_pose
 
 
 def get_localization_arguments() -> list:
@@ -55,8 +62,8 @@ def get_localization_arguments() -> list:
 	return [cust_params_file, mission_file, ekf_file, slam_params_file, slam_map_file, nav2_params_file]
 
 
-def get_localization_nodes(context, share_node: dict[str, Node]) -> list:
-	"""Create robot nodes and include both SLAM Toolbox and Nav2."""
+def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
+	"""Create robot and SLAM nodes and share the Nav2 launch action."""
 	cust_params_file  = LaunchConfiguration('cust_params_file')	# Different name because Nav2's override
 	mission_file	  = LaunchConfiguration('mission_file')
 	ekf_file		  = LaunchConfiguration('ekf_file')
@@ -161,35 +168,15 @@ def get_localization_nodes(context, share_node: dict[str, Node]) -> list:
 		output='screen',
 		parameters=[ekf_file],
 	)
-	nav2_lifecycle_manager = Node(
-		package='nav2_lifecycle_manager',
-		executable='lifecycle_manager',
-		name='lifecycle_manager_navigation',
-		output='screen',
-		parameters=[{
-			'use_sim_time': False,
-			'autostart': True,
-			'node_names': [
-				'controller_server',
-				'smoother_server',
-				'planner_server',
-				# 'route_server',
-				'behavior_server',
-				'bt_navigator',
-				# 'waypoint_follower',
-				'velocity_smoother',
-				# 'collision_monitor',
-			],
-		}],
-	)
+	share_node['nav2'] = nav2
 
 	return [
 		vision_bridge, lidar_parser, histogram_generator, mqtt_bridge, mission_planner, serial_bridge, 
-		static_laser_tf, map_saver, slam_toolbox, nav2, ekf_node, nav2_lifecycle_manager,
+		static_laser_tf, map_saver, slam_toolbox, ekf_node,
 	]
 
 
-def get_localization_scripts(context, share_node: dict[str, Node]) -> list:
+def get_localization_scripts(context, share_node: dict[str, Any]) -> list:
 	"""Launch the external MaixCAM SSH session when localization starts."""
 	ssh_script = launch_maixcam_ssh(context, share_node['vision_bridge'], 'cust_params_file')
 	ekf_start = ExecuteProcess(
@@ -200,13 +187,14 @@ def get_localization_scripts(context, share_node: dict[str, Node]) -> list:
 		],
 		output='screen',
 	)
+	nav2_start = launch_nav2_after_slam_pose(share_node['nav2'])
 
-	return [*ssh_script, ekf_start]
+	return [*ssh_script, ekf_start, *nav2_start]
 
 
 def generate_launch_description() -> LaunchDescription:
 	"""Compose all localization launch arguments and nodes."""
-	share_node: dict[str, Node] = {}
+	share_node: dict[str, Any] = {}
 	return LaunchDescription([
 		*get_localization_arguments(),
 		OpaqueFunction(function=get_localization_nodes,		args=[share_node]),

@@ -8,7 +8,7 @@ import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch.actions import EmitEvent, ExecuteProcess, RegisterEventHandler
 from launch.event_handlers import OnProcessExit
-from launch.events import matches_action
+from launch.events import Shutdown, matches_action
 from launch.events.process import ShutdownProcess
 from launch.substitutions import LaunchConfiguration
 
@@ -84,6 +84,32 @@ def launch_maixcam_ssh(context: Any, camera_action: Any, params_file_name: str) 
 				],
 			)
 		)
+	]
+
+
+def launch_nav2_after_slam_pose(nav2_action: Any) -> list[Any]:
+	"""Start Nav2 only after SLAM publishes its first localized pose."""
+	wait_for_slam_pose = ExecuteProcess(
+		cmd=[
+			'bash', '-c',
+			'echo "Waiting for SLAM localization pose before starting Nav2"; '
+			'ros2 topic echo --once /slam_toolbox/pose >/dev/null',
+		],
+		output='screen',
+	)
+
+	def start_nav2(event: Any, context: Any) -> list[Any]:
+		if event.returncode == 0:
+			return [nav2_action]
+		return [EmitEvent(event=Shutdown(
+			reason='SLAM Toolbox did not publish /slam_toolbox/pose; Nav2 will not be started.'
+		))]
+
+	return [
+		RegisterEventHandler(
+			OnProcessExit(target_action=wait_for_slam_pose, on_exit=start_nav2)
+		),
+		wait_for_slam_pose,
 	]
 
 
