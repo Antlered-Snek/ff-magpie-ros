@@ -106,9 +106,7 @@ def launch_nav2_after_slam_pose(nav2_action: Any) -> list[Any]:
 		))]
 
 	return [
-		RegisterEventHandler(
-			OnProcessExit(target_action=wait_for_slam_pose, on_exit=start_nav2)
-		),
+		RegisterEventHandler(OnProcessExit(target_action=wait_for_slam_pose, on_exit=start_nav2)),
 		wait_for_slam_pose,
 	]
 
@@ -155,3 +153,15 @@ def get_latest_slam_map_path(params_file: Path, mission_file: Path, node_name: s
 			f'in {map_directory}'
 		)
 	return str(max(map_files, key=lambda path: path.stem).with_suffix('').resolve())
+
+def launch_lifecycle(node_name: str) -> str:
+	return (
+		f"while true; do "
+		f"state=$(ros2 lifecycle get {node_name} 2>/dev/null | awk '{{print $1}}'); "
+		f'if [ "$state" = "active" ]; then break; '
+		f'elif [ "$state" = "unconfigured" ]; then ros2 lifecycle set {node_name} configure; '
+		f'elif [ "$state" = "inactive" ]; then ros2 lifecycle set {node_name} activate; '
+		f"fi; "
+		f"sleep 0.5; "
+		f"done"
+	)

@@ -7,18 +7,13 @@ from typing import Any
 from ament_index_python.packages import get_package_share_path
 
 from launch import LaunchDescription
-from launch.actions import (
-	DeclareLaunchArgument,
-	ExecuteProcess,
-	IncludeLaunchDescription,
-	OpaqueFunction,
-)
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
-from ff_magpie_ros.scripts.launch_helpers import get_latest_slam_map_path, launch_maixcam_ssh, launch_nav2_after_slam_pose
+from ff_magpie_ros.scripts.launch_helpers import get_latest_slam_map_path, launch_maixcam_ssh, launch_nav2_after_slam_pose, launch_lifecycle
 
 
 def get_localization_arguments() -> list:
@@ -83,7 +78,7 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 		package='ff_magpie_ros',
 		executable='lidar_parser',
 		name='lidar_parser',
-		output='screen',
+		# output='screen',
 		parameters=[cust_params_file],
 	)
 	histogram_generator = Node(
@@ -111,7 +106,7 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 		package='ff_magpie_ros',
 		executable='serial_bridge',
 		name='serial_bridge',
-		output='screen',
+		# output='screen',
 		parameters=[cust_params_file],
 	)
 	static_laser_tf = Node(
@@ -178,24 +173,17 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 
 def get_localization_scripts(context, share_node: dict[str, Any]) -> list:
 	"""Launch the external MaixCAM SSH session and Nav2, SLAM Toolbox, EKF lifecycles when localization starts."""
-	cust_params_file = LaunchConfiguration("cust_params_file")
-	ssh_script = launch_maixcam_ssh(context, share_node["vision_bridge"], cust_params_file)
-
-	lifecycle_start = ExecuteProcess(
-		cmd=[
-			"bash", "-c",
-			(
-				"until ros2 lifecycle set /ekf_filter_node configure; do sleep 0.5; done && "
-				"ros2 lifecycle set /ekf_filter_node activate && "
-				"until ros2 lifecycle set /slam_toolbox configure; do sleep 0.5; done && "
-				"ros2 lifecycle set /slam_toolbox activate"
-			),
-		],
+	ssh_script = launch_maixcam_ssh(context, share_node["vision_bridge"], 'cust_params_file')
+	ekf_start = ExecuteProcess(
+		cmd=["bash", "-c", launch_lifecycle("/ekf_filter_node")],
 		output="screen",
 	)
-
+	slam_start = ExecuteProcess(
+		cmd=["bash", "-c", launch_lifecycle("/slam_toolbox")],
+		output="screen",
+	)
 	nav2_start = launch_nav2_after_slam_pose(share_node["nav2"])
-	return [*ssh_script, lifecycle_start, *nav2_start]
+	return [*ssh_script, ekf_start, slam_start, *nav2_start]
 
 
 def generate_launch_description() -> LaunchDescription:
