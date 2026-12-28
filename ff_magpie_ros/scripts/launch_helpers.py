@@ -1,5 +1,6 @@
 """Helpers shared by the package launch files."""
 
+import textwrap
 import shlex
 from pathlib import Path
 from typing import Any
@@ -88,33 +89,64 @@ def launch_maixcam_ssh(context: Any, camera_action: Any, params_file_name: str) 
 
 
 def launch_nav2_after_slam_pose(nav2_action: Any) -> list[Any]:
-    """Start Nav2 only after SLAM publishes its first localized pose."""
+    """Start Nav2 after receiving the first localized /pose message via rclpy."""
+    wait_script = textwrap.dedent(
+        """
+        import sys
+        import rclpy
+        from rclpy.node import Node
+        from geometry_msgs.msg import PoseWithCovarianceStamped
+
+        rclpy.init()
+        node = Node("wait_for_slam_pose")
+        received = []
+
+        def on_pose(msg):
+            if not received:
+                received.append(msg)
+
+        node.create_subscription(PoseWithCovarianceStamped, "/pose", on_pose, 1)
+        print("[wait_for_slam_pose] waiting on /pose...", flush=True)
+
+        try:
+            while rclpy.ok() and not received:
+                rclpy.spin_once(node, timeout_sec=0.2)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            got_pose = bool(received)
+            node.destroy_node()
+            if rclpy.ok():
+                rclpy.shutdown()
+
+        if got_pose:
+            print("[wait_for_slam_pose] received /pose, starting Nav2", flush=True)
+            sys.exit(0)
+        sys.exit(1)
+        """
+    ).strip()
+
     wait_for_slam_pose = ExecuteProcess(
-        cmd=[
-            "bash", "-c",
-            (
-                "echo '[wait_for_slam_pose] starting'; "
-                "until timeout 5 ros2 topic echo /pose --once >/dev/null; do "
-                "  echo '[wait_for_slam_pose] retry (rc='\"$?\"')'; "
-                "  sleep 0.5; "
-                "done; "
-                "echo '[wait_for_slam_pose] pose received, exiting 0'"
-            ),
-        ],
+        cmd=["python3", "-c", wait_script],
         output="screen",
     )
 
-    return [
-        RegisterEventHandler(
-            OnProcessExit(
-                target_action=wait_for_slam_pose,
-                on_exit=[
-                    LogInfo(msg="[launch_nav2_after_slam_pose] OnProcessExit fired"),
-                    nav2_action,
-                ],
+    def start_nav2(event: Any, context: Any) -> list[Any]:
+        if event.returncode == 0:
+            return [nav2_action]
+        return [
+            EmitEvent(
+                event=Shutdown(
+                    reason="Stopped before receiving /pose; Nav2 was not started."
+                )
             )
-        ),
+        ]
+
+    return [
         wait_for_slam_pose,
+        RegisterEventHandler(
+            OnProcessExit(target_action=wait_for_slam_pose, on_exit=start_nav2)
+        ),
     ]
 
 
