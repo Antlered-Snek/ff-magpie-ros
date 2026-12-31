@@ -62,18 +62,8 @@ def get_localization_arguments() -> list:
 		default_value=PathJoinSubstitution([package_share, 'config', 'external', 'nav2_params.yaml']),
 		description='Nav2 controller, planner, costmap, and behavior parameters.',
 	)
-	rviz_config_file = DeclareLaunchArgument(
-		'rviz_config_file',
-		default_value=PathJoinSubstitution([package_share, 'config', 'external', 'default.rviz']),
-		description='Path to the slam_toolbox launch file.',
-	)
-	use_rviz = DeclareBooleanLaunchArgument(
-		'use_rviz',
-		default_value=False,
-		description='Boolean for launching with RViZ or not. Default is False'
-	)
 	
-	return [cust_params_file, mission_file, ekf_file, slam_params_file, slam_map_file, nav2_params_file, rviz_config_file, use_rviz]
+	return [cust_params_file, mission_file, ekf_file, slam_params_file, slam_map_file, nav2_params_file]
 
 
 def make_localization_composable_nodes(container_name: str, nav2_params_file, slam_parameters, active_nav2_nodes: list[str]) -> list:
@@ -127,10 +117,9 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 	slam_params_file = LaunchConfiguration('slam_params_file')
 	slam_map_file	 = LaunchConfiguration('slam_map_file').perform(context).strip()
 	nav2_params_file = LaunchConfiguration('nav2_params_file')
-	rviz_config_file = LaunchConfiguration('rviz_config_file')
-	use_rviz		 = LaunchConfiguration('use_rviz')
 
-	skip_nodes = {"route_server", "docking_server", "following_server", "waypoint_follower"}
+	skip_nodes = {"route_server", "docking_server", "following_server", "waypoint_follower",
+	              "controller_server", "smoother_server", "velocity_smoother",}
 	active_nav2_nodes: list = [
 		name for name in get_navigation_nodes(context)
 		if name not in skip_nodes
@@ -180,6 +169,13 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 		# output='screen',
 		parameters=[cust_params_file],
 	)
+	nav2_differential_clamp = Node(
+		package='ff_magpie_ros',
+		executable='nav2_differential_clamp',
+		name='nav2_differential_clamp',
+		# output='screen',
+		parameters=[cust_params_file],
+	)
 	# map_saver = Node(
 	# 	package='ff_magpie_ros',
 	# 	executable='map_saver',
@@ -219,18 +215,10 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 		output='screen',
 		parameters=[ekf_file],
 	)
-	rviz = Node(
-		package='rviz2',
-		executable='rviz2',
-		name='rviz2',
-		# output='screen',
-		arguments=['-d', rviz_config_file],
-		condition=IfCondition(use_rviz),
-	)
 	share_node['nav2'] = nav2
 
 	return [ 
-		*composable_nodes, ekf_node, rviz,
+		*composable_nodes, ekf_node, nav2_differential_clamp,
 		vision_bridge, lidar_parser, serial_bridge, histogram_generator, mission_planner, mqtt_bridge
 	]
 

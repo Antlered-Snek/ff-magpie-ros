@@ -122,3 +122,17 @@ mission_planner:
     pickup_batch_size: 5
     pickup_servo_duration_sec: 1.0
     detected_object_queue_limit: 100
+
+nav2_differential_clamp:
+  ros__parameters:
+    global_frame: map
+    base_frame: base_link
+    plan_topic: /plan
+    cmd_vel_topic: cmd_vel_smoothed
+    lookahead_dist: 0.65
+    goal_xy_tol: 0.22
+    drive_speed: 0.55       # Above 0.5 m/s minimum physical speed
+    rotate_speed: 0.80      # rad/s
+    enter_rotate_rad: 0.15  # ~23 deg
+    exit_rotate_rad: 0.15   # ~8.6 deg
+    control_hz: 20.0
