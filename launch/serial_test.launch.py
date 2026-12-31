@@ -38,7 +38,7 @@ def get_serial_nodes() -> list:
 		executable='serial_bridge',
 		name='serial_bridge',
 		output='screen',
-		parameters=[params_file, {'printing_serial': printing_serial}],
+		parameters=[params_file, {'printing_input': printing_serial}],
 	)
 
 	return [serial_bridge]

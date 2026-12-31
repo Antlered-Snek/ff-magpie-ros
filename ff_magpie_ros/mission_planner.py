@@ -24,6 +24,16 @@ from std_msgs.msg import Int8MultiArray, String
 
 
 
+# ANSI Colors
+RED		= "\033[91m"
+BLUE	= "\033[94m"
+MAGENTA	= "\033[95m"
+CYAN	= "\033[96m"
+YELLOW	= "\033[93m"
+GREEN	= "\033[92m"
+RESET	= "\033[0m"
+
+
 
 # Functions and Dataclasses
 @dataclass(frozen=True)
@@ -894,7 +904,7 @@ class MissionPlanner(Node):
 		message = String()
 		message.data = status
 		self.status_publisher.publish(message)
-		self.get_logger().info(status)
+		self.get_logger().info(f"{GREEN}{status}{RESET}")
 
 	def _publish_waypoints(self) -> None:
 		path = NavPath()
@@ -980,7 +990,7 @@ class MissionPlanner(Node):
 
 		self.waypoints = build_ordered_waypoints(candidate_views, density_grid, roi_mask, travel_graph, cell_to_node, self.resolution_m, origin_x_m, origin_y_m, self.max_waypoints, start_cell_rc, self.min_marginal_gain)
 		self._publish_waypoints()
-		self._publish_status(f'created {len(self.waypoints)} waypoints')
+		self._publish_status(f'Created {len(self.waypoints)} waypoints')
 
 	def _send_waypoint(self, index: int) -> None:
 		if index < 0 or index >= len(self.waypoints):

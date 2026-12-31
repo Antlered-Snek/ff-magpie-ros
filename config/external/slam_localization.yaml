@@ -25,7 +25,7 @@ slam_toolbox:
     restamp_tf: false
     min_laser_range: 0.02
     max_laser_range: 12.0
-    minimum_time_interval: 0.5
+    minimum_time_interval: 0.2
     transform_timeout: 0.2
     tf_buffer_duration: 30.0
     stack_size_to_use: 40000000
@@ -34,7 +34,7 @@ slam_toolbox:
     use_scan_matching: true
     use_scan_barycenter: true
     minimum_travel_distance: 0.3
-    minimum_travel_heading: 0.35
+    minimum_travel_heading: 0.15
     check_min_dist_and_heading_precisely: false
     scan_buffer_size: 5
     scan_buffer_maximum_scan_distance: 10.0
@@ -47,7 +47,7 @@ slam_toolbox:
     loop_match_minimum_response_coarse: 0.35
     loop_match_minimum_response_fine: 0.45
 
-    correlation_search_space_dimension: 0.5
+    correlation_search_space_dimension: 1.5
     correlation_search_space_resolution: 0.05
     correlation_search_space_smear_deviation: 0.15
 

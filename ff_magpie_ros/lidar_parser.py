@@ -265,8 +265,7 @@ class LidarParser(Node):
 				self._has_seen_wrap = True
 
 			if RANGE_MIN_MM <= distance_mm <= RANGE_MAX_MM:
-				# Negated because the SLAM map was mirrored.
-				idx = -int(angle_deg + 0.5) % SCAN_SIZE
+				idx = int(((360.0 - angle_deg) % 360.0) + 0.5) % SCAN_SIZE		# LD06's CW -> ROS CCW, messes up TF if /odometry/serial's angular velocity isn't also flipped
 				ranges[idx] = distance_mm * 0.001
 
 			last_angle = angle_deg

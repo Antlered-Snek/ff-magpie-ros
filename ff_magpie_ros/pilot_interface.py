@@ -31,8 +31,8 @@ def velocity_for_key(key: str, linear_speed: float, angular_speed: float) -> tup
 	commands = {
 		'w': (linear_speed, None),
 		's': (-linear_speed, None),
-		'a': (None, -angular_speed),
-		'd': (None, angular_speed)
+		'a': (None, angular_speed),
+		'd': (None, -angular_speed)
 	}
 	return commands.get(key.lower(), (None, None))
 

@@ -12,8 +12,25 @@ from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from std_msgs.msg import Float32MultiArray, Int8MultiArray, MultiArrayDimension
 
+
+
+# Configs
 SERIAL_RETRY_INTERVAL = 2.0
 MAX_LINES_PER_TICK = 20
+ANGULAR_ENTER = 0.12	# rad/s: switch into pure turn mode (less than rotate_to_heading_angular_vel)
+ANGULAR_EXIT  = 0.05	# rad/s: stay in turn mode until turn slows below this
+LINEAR_DEADBAND = 0.3	# m/s
+
+
+# ANSI Colors
+RED		= "\033[91m"
+BLUE	= "\033[94m"
+MAGENTA	= "\033[95m"
+CYAN	= "\033[96m"
+YELLOW	= "\033[93m"
+GREEN	= "\033[92m"
+RESET	= "\033[0m"
+
 
 
 @dataclass
@@ -53,7 +70,7 @@ def format_outgoing_message(command: SerialCommandData) -> str:
 	"""Format the command line sent to the Raspberry Pi."""
 	linear  = command.linear  if math.isfinite(command.linear) else 0.0
 	angular = command.angular if math.isfinite(command.angular) else 0.0
-	return f'{linear},{angular},{1 if command.servo else 0},{1 if command.magnet else 0}\n'
+	return f'{linear},{-angular},{1 if command.servo else 0},{1 if command.magnet else 0}\n'
 
 
 def parse_incoming_message(line: bytes | str) -> TelemetryData:
@@ -65,7 +82,7 @@ def parse_incoming_message(line: bytes | str) -> TelemetryData:
 		raise ValueError('Serial telemetry must contain seven comma-separated fields')
 
 	linear = float(fields[0])
-	angular = float(fields[1])
+	angular = -float(fields[1])
 	if not (math.isfinite(linear) and math.isfinite(angular)):
 		raise ValueError('Serial telemetry fields must be finite numbers')
 
@@ -92,7 +109,8 @@ class SerialBridge(Node):
 
 	def __init__(self) -> None:
 		super().__init__('serial_bridge')
-		self.declare_parameter('printing_serial', False)
+		self.declare_parameter('printing_output', False)
+		self.declare_parameter('printing_input', False)
 		self.declare_parameter('serial_port', '')
 		self.declare_parameter('serial_baud', 115200)
 		self.declare_parameter('serial_timeout', 0.1)
@@ -115,14 +133,10 @@ class SerialBridge(Node):
 		self.battery_topic = str(self.get_parameter('battery_topic').value)
 		write_period = float(self.get_parameter('serial_write_period').value)
 
-		if not self.port:
-			raise ValueError('serial_port must not be empty')
-		if self.baud <= 0:
-			raise ValueError('serial_baud must be greater than zero')
-		if self.timeout < 0:
-			raise ValueError('serial_timeout must not be negative')
-		if write_period <= 0:
-			raise ValueError('serial_write_period must be greater than zero')
+		if not self.port:		raise ValueError('serial_port must not be empty')
+		if self.baud <= 0:		raise ValueError('serial_baud must be greater than zero')
+		if self.timeout < 0:	raise ValueError('serial_timeout must not be negative')
+		if write_period <= 0:	raise ValueError('serial_write_period must be greater than zero')
 
 		self.ser: serial.Serial | None = None
 		self._last_connection_attempt = -SERIAL_RETRY_INTERVAL
@@ -132,10 +146,12 @@ class SerialBridge(Node):
 		self._servo: bool = False
 		self._magnet: bool = False
 		self._serial_buffer = bytearray()
-		self.printing_serial = bool(self.get_parameter('printing_serial').value)
+		self.printing_output = bool(self.get_parameter('printing_output').value)
+		self.printing_input  = bool(self.get_parameter('printing_input').value)
 
 		self._cmd_dirty = True
 		self._last_outgoing_bytes = b'0.0,0.0,0,0\n'
+		self._rotating = False
 
 		self._odom_msg = Odometry()
 		self._odom_msg.header.frame_id = 'odom'
@@ -144,9 +160,7 @@ class SerialBridge(Node):
 		self._odom_msg.twist.covariance[35] = 0.1
 
 		self._battery_msg = Float32MultiArray()
-		self._battery_msg.layout.dim = [
-			MultiArrayDimension(label='cell voltage (mV)', size=2, stride=2)
-		]
+		self._battery_msg.layout.dim = [MultiArrayDimension(label='cell voltage (mV)', size=2, stride=2)]
 		self._battery_msg.data = [0.0, 0.0]
 
 		self._odometry_publisher = self.create_publisher(Odometry, self.odometry_topic, 10)
@@ -161,12 +175,31 @@ class SerialBridge(Node):
 		)
 
 	def _cmd_vel_callback(self, message: Twist) -> None:
-		linear = float(message.linear.x)
-		angular = float(message.angular.z)
+		raw_linear = float(message.linear.x)
+		raw_angular = float(message.angular.z)
+
+		# Track whether we are currently in turn-in-place mode
+		if self._rotating:
+			if abs(raw_angular) <= ANGULAR_EXIT:
+				self._rotating = False
+		elif abs(raw_angular) >= ANGULAR_ENTER:
+			self._rotating = True
+
+		if self._rotating:
+			linear = 0.0
+			angular = raw_angular
+		elif abs(raw_linear) > LINEAR_DEADBAND:
+			linear = raw_linear
+			angular = 0.0
+		else:
+			linear = 0.0
+			angular = 0.0
+
 		if linear != self._linear or angular != self._angular:
 			self._linear = linear
 			self._angular = angular
 			self._cmd_dirty = True
+		self._print_output(f"{GREEN}Received Updated /cmd_vel{RESET}")
 
 	def _grabber_callback(self, message: Int8MultiArray) -> None:
 		if len(message.data) < 2:
@@ -188,6 +221,7 @@ class SerialBridge(Node):
 			)
 			self._last_outgoing_bytes = format_outgoing_message(cmd).encode('ascii')
 			self._cmd_dirty = False
+			self._print_output(f"{MAGENTA}Refreshed outgoing message!{RESET}")
 		return self._last_outgoing_bytes
 
 	def _connect_serial(self) -> bool:
@@ -201,9 +235,7 @@ class SerialBridge(Node):
 		except (serial.SerialException, OSError) as error:
 			if self._serial_is_connected:
 				self._serial_is_connected = False
-				self.get_logger().warning(
-					f'Serial device {self.port} disconnected: {error}; retrying.'
-				)
+				self.get_logger().warning(f'Serial device {self.port} disconnected: {error}; retrying.')
 			else:
 				self.get_logger().info(f'Waiting for serial device {self.port}: {error}')
 			return False
@@ -213,12 +245,11 @@ class SerialBridge(Node):
 		return True
 
 	def _print_serial_to_console(self, message: TelemetryData) -> None:
-		if not self.printing_serial:
-			return
+		if not self.printing_input:	return
 		self.get_logger().info(
-			f'Linear Velocity: {message.linear} | '
+			f' Linear Velocity: {message.linear} | '
 			f'Angular Velocity: {message.angular} | '
-			f'Battery Cells: {message.cell1_mv} | {message.cell2_mv}'
+			f'   Battery Cells: {message.cell1_mv} | {message.cell2_mv}'
 		)
 
 	def _handle_serial_disconnect(self, error: Exception) -> None:
@@ -255,18 +286,15 @@ class SerialBridge(Node):
 			del buf[:start]
 
 	def _serial_loop(self) -> None:
-		if self.ser is None and not self._connect_serial():
-			return
-		if self.ser is None:
-			return
+		if self.ser is None and not self._connect_serial():	return
+		if self.ser is None:								return
 
 		try:
-			self.ser.write(self._refresh_outgoing_bytes())
-
-			avail = self.ser.in_waiting
-			if avail:
-				self._serial_buffer.extend(self.ser.read(avail))
-
+			output: bytes = self._refresh_outgoing_bytes()
+			self.ser.write(output)
+			self._print_output(f"Serial Output Written: {BLUE}{output.decode('ascii')}{RESET}")
+			available: bool =	self.ser.in_waiting
+			if available:		self._serial_buffer.extend(self.ser.read(available))
 			self._drain_buffer()
 		except (serial.SerialException, OSError) as error:
 			self._handle_serial_disconnect(error)
@@ -276,7 +304,7 @@ class SerialBridge(Node):
 
 		odom = self._odom_msg
 		odom.header.stamp = now_msg
-		odom.twist.twist.linear.x = telemetry.linear
+		odom.twist.twist.linear.x  = telemetry.linear
 		odom.twist.twist.angular.z = telemetry.angular
 		self._odometry_publisher.publish(odom)
 
@@ -292,6 +320,11 @@ class SerialBridge(Node):
 			except (serial.SerialException, OSError):
 				pass
 			self.ser = None
+
+	def _print_output(self, output: str) -> None:
+		if not self.printing_output: return
+		self.get_logger().info(output)
+		
 
 
 def main(args: list[str] | None = None) -> None:
