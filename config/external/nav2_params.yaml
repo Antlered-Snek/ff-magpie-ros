@@ -155,8 +155,8 @@ local_costmap:
           obstacle_min_range: 0.0
       inflation_layer:
         plugin: nav2_costmap_2d::InflationLayer
-        cost_scaling_factor: 7.0 # Keep aligned with RPP inflation_cost_scaling_factor
-        inflation_radius: 0.5 # TUNE: keep > robot_radius + clearance buffer
+        cost_scaling_factor: 5.0 # Keep aligned with RPP inflation_cost_scaling_factor
+        inflation_radius: 0.4 # TUNE: keep > robot_radius + clearance buffer
 
 global_costmap:
   global_costmap:
@@ -189,5 +189,5 @@ global_costmap:
           obstacle_min_range: 0.0
       inflation_layer:
         plugin: nav2_costmap_2d::InflationLayer
-        cost_scaling_factor: 7.0
-        inflation_radius: 0.5
+        cost_scaling_factor: 5.0
+        inflation_radius: 0.4

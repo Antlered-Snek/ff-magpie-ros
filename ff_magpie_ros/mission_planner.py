@@ -14,10 +14,11 @@ from scipy.sparse.csgraph import dijkstra
 import rclpy
 from ament_index_python.packages import get_package_share_directory
 from action_msgs.msg import GoalStatus
+from builtin_interfaces.msg import Duration
 from geometry_msgs.msg import PoseStamped
 from geometry_msgs.msg import PoseWithCovarianceStamped
 from nav_msgs.msg import Path as NavPath
-from nav2_msgs.action import NavigateToPose
+from nav2_msgs.action import NavigateToPose, Spin
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from std_msgs.msg import Int8MultiArray, String
@@ -45,21 +46,21 @@ class FieldView:
 
 @dataclass
 class CoverageWaypoint:
-    row: int
-    col: int
-    heading_deg: int
-    world_x_m: float
-    world_y_m: float
-    yaw_rad: float
-    marginal_gain: float
+	row: int
+	col: int
+	heading_deg: int
+	world_x_m: float
+	world_y_m: float
+	yaw_rad: float
+	marginal_gain: float
 
 
 @dataclass(frozen=True)
 class DetectedObject:
-    id: int
-    x: float
-    y: float
-    frame_id: str
+	id: int
+	x: float
+	y: float
+	frame_id: str
 
 
 # Travel Weights
@@ -196,7 +197,9 @@ def build_free_mask(slam_grid: np.ndarray, resolution_m: float, rover_radius_m: 
 	else:							raw_blocked_mask: np.ndarray = (is_occupied)
 
 	# Check if rover has a radius of 0 within the grid resoultion
-	inflation_radius_cells = max(0, int(math.ceil(rover_radius_m / resolution_m)))
+	padding_m = 0.1
+	effective_radius_m = rover_radius_m + padding_m
+	inflation_radius_cells = max(0, int(math.ceil(effective_radius_m / resolution_m)))
 	if inflation_radius_cells == 0:	return np.logical_not(raw_blocked_mask)
 
 	# Circular structuring element so corners aren't over-inflated like a square box
@@ -303,24 +306,24 @@ def build_travel_graph(free_mask: np.ndarray, map_resolution_m: float, allow_dia
 
 
 def build_roi_mask(grid_height: int, grid_width: int, map_resolution_m: float, origin_x_m: float, origin_y_m: float,
-                   roi_bounds_m: tuple[float, float, float, float] | None,) -> np.ndarray:
-    """
+				   roi_bounds_m: tuple[float, float, float, float] | None,) -> np.ndarray:
+	"""
 	Return a 2D boolean ROI mask
 	roi_bound_m = None if the entire map is eligible
 	"""
-    if roi_bounds_m is None:	return np.ones((grid_height, grid_width), dtype=bool)
+	if roi_bounds_m is None:	return np.ones((grid_height, grid_width), dtype=bool)
 
-    min_x_m, max_x_m, min_y_m, max_y_m = roi_bounds_m
-    col_indices = np.arange(grid_width, dtype=np.float64)
-    row_indices = np.arange(grid_height, dtype=np.float64)
+	min_x_m, max_x_m, min_y_m, max_y_m = roi_bounds_m
+	col_indices = np.arange(grid_width, dtype=np.float64)
+	row_indices = np.arange(grid_height, dtype=np.float64)
 
-    cell_centers_x_m = origin_x_m + (col_indices + 0.5) * map_resolution_m
-    cell_centers_y_m = origin_y_m + (row_indices + 0.5) * map_resolution_m
+	cell_centers_x_m = origin_x_m + (col_indices + 0.5) * map_resolution_m
+	cell_centers_y_m = origin_y_m + (row_indices + 0.5) * map_resolution_m
 
-    inside_x = (cell_centers_x_m >= min_x_m) & (cell_centers_x_m <= max_x_m)
-    inside_y = (cell_centers_y_m >= min_y_m) & (cell_centers_y_m <= max_y_m)
+	inside_x = (cell_centers_x_m >= min_x_m) & (cell_centers_x_m <= max_x_m)
+	inside_y = (cell_centers_y_m >= min_y_m) & (cell_centers_y_m <= max_y_m)
 
-    return np.outer(inside_y, inside_x)
+	return np.outer(inside_y, inside_x)
 
 
 # def apply_roi_to_reward(density_grid: np.ndarray, roi_mask: np.ndarray, require_positive_roi_coverage: bool = True) -> np.ndarray:
@@ -438,180 +441,319 @@ def get_valid_views(free_mask: np.ndarray, roi_mask: np.ndarray, stride: int, sl
 
 # Plan Sequence
 def select_views_greedy(candidate_views: list[FieldView], reward_flat: np.ndarray, max_waypoints: int, min_marginal_gain: float = 1e-6) -> list[FieldView]:
-    """Select views by highest uncovered reward inside the ROI until budget or gain limit."""
-    if max_waypoints <= 0 or len(candidate_views) == 0:
-        return []
+	"""Select views by highest uncovered reward inside the ROI until budget or gain limit."""
+	if max_waypoints <= 0 or len(candidate_views) == 0:
+		return []
 
-    remaining_reward = reward_flat.astype(np.float64, copy=True)
-    selected_views: list[FieldView] = []
-    used_view_flags = [False] * len(candidate_views)
+	remaining_reward = reward_flat.astype(np.float64, copy=True)
+	selected_views: list[FieldView] = []
+	used_view_flags = [False] * len(candidate_views)
 
-    for _ in range(max_waypoints):
-        best_view_index = -1
-        best_gain = 0.0
+	for _ in range(max_waypoints):
+		best_view_index = -1
+		best_gain = 0.0
 
-        for view_index, view in enumerate(candidate_views):
-            if used_view_flags[view_index]:
-                continue
+		for view_index, view in enumerate(candidate_views):
+			if used_view_flags[view_index]:
+				continue
 
-            visible_indices = view.visible_flat_indices
-            if visible_indices.size == 0:
-                continue
+			visible_indices = view.visible_flat_indices
+			if visible_indices.size == 0:
+				continue
 
-            view_gain = float(np.sum(remaining_reward[visible_indices]))
-            if view_gain > best_gain:
-                best_gain = view_gain
-                best_view_index = view_index
+			view_gain = float(np.sum(remaining_reward[visible_indices]))
+			if view_gain > best_gain:
+				best_gain = view_gain
+				best_view_index = view_index
 
-        has_meaningful_gain = best_view_index >= 0 and best_gain >= min_marginal_gain
-        if not has_meaningful_gain:
-            break
+		has_meaningful_gain = best_view_index >= 0 and best_gain >= min_marginal_gain
+		if not has_meaningful_gain:
+			break
 
-        chosen_view = candidate_views[best_view_index]
-        selected_views.append(chosen_view)
-        used_view_flags[best_view_index] = True
-        remaining_reward[chosen_view.visible_flat_indices] = 0.0
+		chosen_view = candidate_views[best_view_index]
+		selected_views.append(chosen_view)
+		used_view_flags[best_view_index] = True
+		remaining_reward[chosen_view.visible_flat_indices] = 0.0
+		# remaining_reward[chosen_view.visible_flat_indices] *= reduction_multiplier
 
-    return selected_views
+	return selected_views
 
 
 def compute_pairwise_travel_matrix(travel_graph: csr_matrix, cell_to_node: dict[tuple[int, int], int], stop_cells_rc: list[tuple[int, int]]) -> np.ndarray:
-    """Compute shortest-path travel distances in meters between selected stop cells."""
-    num_stops = len(stop_cells_rc)
-    if num_stops == 0:
-        return np.empty((0, 0), dtype=np.float64)
+	"""Compute shortest-path travel distances in meters between selected stop cells."""
+	num_stops = len(stop_cells_rc)
+	if num_stops == 0:
+		return np.empty((0, 0), dtype=np.float64)
 
-    stop_node_ids = np.asarray(
-        [cell_to_node[cell_rc] for cell_rc in stop_cells_rc],
-        dtype=np.int32,
-    )
-    distances_from_stops = dijkstra(csgraph=travel_graph, directed=False, indices=stop_node_ids)
-    return distances_from_stops[:, stop_node_ids]
+	stop_node_ids = np.asarray(
+		[cell_to_node[cell_rc] for cell_rc in stop_cells_rc],
+		dtype=np.int32,
+	)
+	distances_from_stops = dijkstra(csgraph=travel_graph, directed=False, indices=stop_node_ids)
+	return distances_from_stops[:, stop_node_ids]
 
 
 def order_views_nearest_neighbor(selected_views: list[FieldView], travel_graph: csr_matrix, cell_to_node: dict[tuple[int, int], int],
-                                 start_cell_rc: tuple[int, int] | None = None) -> list[FieldView]:
-    """Order selected views using nearest-neighbor routing over the Dijkstra cost matrix."""
-    num_views = len(selected_views)
-    if num_views <= 1:
-        return list(selected_views)
+								 start_cell_rc: tuple[int, int] | None = None) -> list[FieldView]:
+	"""Order selected views using nearest-neighbor routing over the Dijkstra cost matrix."""
+	num_views = len(selected_views)
+	if num_views <= 1:
+		return list(selected_views)
 
-    stop_cells_rc = [(view.row, view.col) for view in selected_views]
-    pairwise_costs = compute_pairwise_travel_matrix(
-        travel_graph=travel_graph,
-        cell_to_node=cell_to_node,
-        stop_cells_rc=stop_cells_rc,
-    )
+	stop_cells_rc = [(view.row, view.col) for view in selected_views]
+	pairwise_costs = compute_pairwise_travel_matrix(
+		travel_graph=travel_graph,
+		cell_to_node=cell_to_node,
+		stop_cells_rc=stop_cells_rc,
+	)
 
-    visited = [False] * num_views
-    ordered_indices: list[int] = []
+	visited = [False] * num_views
+	ordered_indices: list[int] = []
 
-    if start_cell_rc is not None and start_cell_rc in cell_to_node:
-        start_node_id = cell_to_node[start_cell_rc]
-        start_node_array = np.asarray([start_node_id], dtype=np.int32)
-        stop_node_ids = np.asarray(
-            [cell_to_node[cell_rc] for cell_rc in stop_cells_rc],
-            dtype=np.int32,
-        )
-        distances_from_start = dijkstra(
-            csgraph=travel_graph,
-            directed=False,
-            indices=start_node_array,
-        )[0, stop_node_ids]
+	if start_cell_rc is not None and start_cell_rc in cell_to_node:
+		start_node_id = cell_to_node[start_cell_rc]
+		start_node_array = np.asarray([start_node_id], dtype=np.int32)
+		stop_node_ids = np.asarray(
+			[cell_to_node[cell_rc] for cell_rc in stop_cells_rc],
+			dtype=np.int32,
+		)
+		distances_from_start = dijkstra(
+			csgraph=travel_graph,
+			directed=False,
+			indices=start_node_array,
+		)[0, stop_node_ids]
 
-        reachable_mask = np.isfinite(distances_from_start)
-        if bool(np.any(reachable_mask)):
-            current_index = int(np.where(reachable_mask, distances_from_start, np.inf).argmin())
-        else:
-            current_index = 0
-    else:
-        current_index = 0
+		reachable_mask = np.isfinite(distances_from_start)
+		if bool(np.any(reachable_mask)):
+			current_index = int(np.where(reachable_mask, distances_from_start, np.inf).argmin())
+		else:
+			current_index = 0
+	else:
+		current_index = 0
 
-    ordered_indices.append(current_index)
-    visited[current_index] = True
+	ordered_indices.append(current_index)
+	visited[current_index] = True
 
-    while len(ordered_indices) < num_views:
-        row_costs = pairwise_costs[current_index].copy()
-        for idx, was_visited in enumerate(visited):
-            if was_visited:
-                row_costs[idx] = np.inf
+	while len(ordered_indices) < num_views:
+		row_costs = pairwise_costs[current_index].copy()
+		for idx, was_visited in enumerate(visited):
+			if was_visited:
+				row_costs[idx] = np.inf
 
-        next_index = int(np.argmin(row_costs))
-        next_cost = float(row_costs[next_index])
+		next_index = int(np.argmin(row_costs))
+		next_cost = float(row_costs[next_index])
 
-        if not math.isfinite(next_cost):
-            # Fallback for disconnected components so no selected view is silently dropped
-            next_index = next(idx for idx, was_visited in enumerate(visited) if not was_visited)
+		if not math.isfinite(next_cost):
+			# Fallback for disconnected components so no selected view is silently dropped
+			next_index = next(idx for idx, was_visited in enumerate(visited) if not was_visited)
 
-        ordered_indices.append(next_index)
-        visited[next_index] = True
-        current_index = next_index
+		ordered_indices.append(next_index)
+		visited[next_index] = True
+		current_index = next_index
 
-    return [selected_views[idx] for idx in ordered_indices]
+	return [selected_views[idx] for idx in ordered_indices]
+
+
+def _views_to_waypoints(
+	ordered_views: list[FieldView],
+	reward_flat: np.ndarray,
+	map_resolution_m: float,
+	origin_x_m: float,
+	origin_y_m: float,
+) -> list[CoverageWaypoint]:
+	covered_so_far = np.zeros(reward_flat.shape, dtype=bool)
+	waypoints: list[CoverageWaypoint] = []
+	for view in ordered_views:
+		unseen_mask = ~covered_so_far[view.visible_flat_indices]
+		marginal_gain = float(np.sum(reward_flat[view.visible_flat_indices[unseen_mask]]))
+		covered_so_far[view.visible_flat_indices] = True
+		waypoints.append(
+			CoverageWaypoint(
+				row=view.row,
+				col=view.col,
+				heading_deg=view.heading_deg,
+				world_x_m=origin_x_m + (view.col + 0.5) * map_resolution_m,
+				world_y_m=origin_y_m + (view.row + 0.5) * map_resolution_m,
+				yaw_rad=math.radians(view.heading_deg),
+				marginal_gain=marginal_gain,
+			)
+		)
+	return waypoints
 
 
 def build_ordered_waypoints(
-    candidate_views: list[FieldView],
-    density_grid: np.ndarray,
-    roi_mask: np.ndarray,
-    travel_graph: csr_matrix,
-    cell_to_node: dict[tuple[int, int], int],
-    map_resolution_m: float,
-    origin_x_m: float,
-    origin_y_m: float,
-    max_waypoints: int,
-    start_cell_rc: tuple[int, int] | None = None,
-    min_marginal_gain: float = 1e-6,
+	candidate_views: list[FieldView],
+	density_grid: np.ndarray,
+	roi_mask: np.ndarray,
+	travel_graph: csr_matrix,
+	cell_to_node: dict[tuple[int, int], int],
+	map_resolution_m: float,
+	origin_x_m: float,
+	origin_y_m: float,
+	max_waypoints: int,
+	start_cell_rc: tuple[int, int] | None = None,
+	min_marginal_gain: float = 1e-6,
+	coverage_target_ratio: float | None = None,
 ) -> list[CoverageWaypoint]:
-    """Return ROI-filtered, greedily selected, travel-ordered world-frame waypoints."""
-    if roi_mask.shape != density_grid.shape:
-        raise ValueError("roi_mask shape must match density_grid shape.")
+	"""Return ROI-filtered, greedily selected, travel-ordered world-frame waypoints."""
+	if roi_mask.shape != density_grid.shape:
+		raise ValueError("roi_mask shape must match density_grid shape.")
 
-    reward_flat = np.where(roi_mask, density_grid, 0.0).ravel().astype(np.float64)
-    if not bool(np.any(reward_flat > 0.0)):
-        return []
+	reward_flat = np.where(roi_mask, density_grid, 0.0).ravel().astype(np.float64)
+	total_reward = float(np.sum(np.maximum(reward_flat, 0.0)))
+	if not bool(np.any(reward_flat > 0.0)):	return []
+	selected_views = select_views_greedy(candidate_views, reward_flat, max_waypoints, min_marginal_gain)
+	if not selected_views:					return []
 
-    selected_views = select_views_greedy(
-        candidate_views=candidate_views,
-        reward_flat=reward_flat,
-        max_waypoints=max_waypoints,
-        min_marginal_gain=min_marginal_gain,
-    )
-    if len(selected_views) == 0:
-        return []
+	# For Tuning number of chosen waypoints
+	if coverage_target_ratio is not None:
+		covered_reward = np.zeros(reward_flat.shape, dtype=np.float64)
+		capped_views: list[FieldView] = []
+		for view in selected_views:
+			vis = view.visible_flat_indices
+			covered_reward[vis] = reward_flat[vis]
+			capped_views.append(view)
+			if (float(np.sum(covered_reward)) / total_reward) >= coverage_target_ratio:	break
+		selected_views = capped_views
 
-    ordered_views = order_views_nearest_neighbor(
-        selected_views=selected_views,
-        travel_graph=travel_graph,
-        cell_to_node=cell_to_node,
-        start_cell_rc=start_cell_rc,
-    )
+	ordered_views = order_views_nearest_neighbor(selected_views, travel_graph, cell_to_node, start_cell_rc)
+	return _views_to_waypoints(ordered_views, reward_flat, map_resolution_m, origin_x_m, origin_y_m)
 
-    covered_so_far = np.zeros(reward_flat.shape, dtype=bool)
-    waypoints: list[CoverageWaypoint] = []
 
-    for view in ordered_views:
-        unseen_mask = ~covered_so_far[view.visible_flat_indices]
-        marginal_gain = float(np.sum(reward_flat[view.visible_flat_indices[unseen_mask]]))
-        covered_so_far[view.visible_flat_indices] = True
+def build_coverage_waypoints(
+	free_mask: np.ndarray,
+	candidate_views: list[FieldView],
+	roi_mask: np.ndarray,
+	travel_graph: csr_matrix,
+	cell_to_node: dict[tuple[int, int], int],
+	map_resolution_m: float,
+	origin_x_m: float,
+	origin_y_m: float,
+	max_waypoints: int,
+	start_cell_rc: tuple[int, int] | None = None,
+	min_marginal_gain: float = 1e-6,
+	min_waypoint_separation_m: float = 0.8,
+	coverage_target_ratio: float = 1.00,
+) -> list[CoverageWaypoint]:
+	"""
+	Build broad coverage waypoints across free_mask inside roi_mask
+	
+	1. Builds a flat reward map free_mask & roi_mask is worth 1.0, and everything else is worth 0.0.
+	2. Pick the best next view (greedy): For each round (up to max_waypoints), it scores every unused FieldView by summing the reward of the uncovered eligible cells inside its FOV cone.
+	3. Apply a spacing penalty. Score is halved if close to another waypoint.
+	4. Mark cells covered & repeat: The winning view is added to the list, and all cells it sees are zeroed out in remaining_reward so the next round only rewards new area. It stops early if no view beats min_marginal_gain.
 
-        world_x_m = origin_x_m + (view.col + 0.5) * map_resolution_m
-        world_y_m = origin_y_m + (view.row + 0.5) * map_resolution_m
-        yaw_rad = math.radians(view.heading_deg)
+	Order farthest-first: Using Dijkstra travel distances over travel_graph, it starts at the selected view closest to the rover's current pose, then repeatedly picks the next unvisited view that is farthest away from all already-ordered views (max-min distance). This forces the rover to sweep across the whole free area instead of hugging the closest cluster.
+	"""
+	if max_waypoints <= 0 or not candidate_views:
+		return []
 
-        waypoints.append(
-            CoverageWaypoint(
-                row=view.row,
-                col=view.col,
-                heading_deg=view.heading_deg,
-                world_x_m=world_x_m,
-                world_y_m=world_y_m,
-                yaw_rad=yaw_rad,
-                marginal_gain=marginal_gain,
-            )
-        )
+	if roi_mask.shape != free_mask.shape:
+		raise ValueError("roi_mask shape must match free_mask shape.")
 
-    return waypoints
+	eligible_flat = (free_mask & roi_mask).ravel()
+	total_eligible = int(np.count_nonzero(eligible_flat))
+	if total_eligible == 0:	return []
+
+	reward_flat = eligible_flat.astype(np.float64)
+	remaining_reward = reward_flat.copy()
+	covered_mask = np.zeros_like(eligible_flat, dtype=bool)
+
+	selected_views: list[FieldView] = []
+	used_flags = [False] * len(candidate_views)
+	min_sep_sq = (min_waypoint_separation_m / map_resolution_m) ** 2
+
+	for _ in range(max_waypoints):
+		if (np.count_nonzero(covered_mask) / total_eligible) >= coverage_target_ratio:	break	# Tuning
+		best_idx = -1
+		best_score = 0.0
+
+		for idx, view in enumerate(candidate_views):
+			if used_flags[idx] or view.visible_flat_indices.size == 0:
+				continue
+
+			# Only count cells that are actually in free_mask & roi_mask
+			vis = view.visible_flat_indices
+			gain = float(np.sum(remaining_reward[vis]))
+			if gain <= 0.0:
+				continue
+
+			# Gentle spacing factor so vantage points spread across the free area
+			spacing_factor = 1.0
+			if min_sep_sq > 0.0:
+				for chosen in selected_views:
+					dist_sq = (view.row - chosen.row) ** 2 + (view.col - chosen.col) ** 2
+					if dist_sq < min_sep_sq:
+						spacing_factor *= 0.5
+
+			score = gain * spacing_factor
+			if score > best_score:
+				best_score = score
+				best_idx = idx
+
+		if best_idx < 0 or best_score < min_marginal_gain:
+			break
+
+		chosen_view = candidate_views[best_idx]
+		selected_views.append(chosen_view)
+		used_flags[best_idx] = True
+		vis = chosen_view.visible_flat_indices
+		newly_covered = (remaining_reward[vis] > 0.0)
+		remaining_reward[vis] = 0.0
+		covered_mask[vis[newly_covered]] = True
+		# remaining_reward[chosen_view.visible_flat_indices] *= reduction_multiplier
+
+	if not selected_views:
+		return []
+
+	# Farthest-first ordering over Dijkstra distances to sweep across regions
+	stop_cells_rc = [(v.row, v.col) for v in selected_views]
+	pairwise_costs = compute_pairwise_travel_matrix(travel_graph, cell_to_node, stop_cells_rc)
+	n = len(selected_views)
+	visited = [False] * n
+	ordered_indices: list[int] = []
+
+	if start_cell_rc is not None and start_cell_rc in cell_to_node:
+		start_node = np.asarray([cell_to_node[start_cell_rc]], dtype=np.int32)
+		stop_nodes = np.asarray([cell_to_node[rc] for rc in stop_cells_rc], dtype=np.int32)
+		dists = dijkstra(csgraph=travel_graph, directed=False, indices=start_node)[0, stop_nodes]
+		finite = np.isfinite(dists)
+		current = int(np.where(finite, dists, np.inf).argmin()) if np.any(finite) else 0
+	else:
+		current = 0
+
+	ordered_indices.append(current)
+	visited[current] = True
+
+	while len(ordered_indices) < n:
+		best_next = -1
+		best_min_dist = -1.0
+		for cand in range(n):
+			if visited[cand]:
+				continue
+			dists_from_chosen = [
+				float(pairwise_costs[chosen, cand])
+				for chosen in ordered_indices
+				if math.isfinite(float(pairwise_costs[chosen, cand]))
+			]
+			min_dist = min(dists_from_chosen) if dists_from_chosen else -1.0
+			if min_dist > best_min_dist:
+				best_min_dist = min_dist
+				best_next = cand
+
+		if best_next < 0:
+			best_next = next(i for i, v in enumerate(visited) if not v)
+		ordered_indices.append(best_next)
+		visited[best_next] = True
+
+	ordered_views = [selected_views[i] for i in ordered_indices]
+	return _views_to_waypoints(
+		ordered_views=ordered_views,
+		reward_flat=reward_flat,
+		map_resolution_m=map_resolution_m,
+		origin_x_m=origin_x_m,
+		origin_y_m=origin_y_m,
+	)
 
 
 
@@ -627,6 +769,12 @@ class MissionPlanner(Node):
 		# Declaring Mission Parameters
 		self.declare_parameter('mission_file', '')
 
+		# Options
+		self.declare_parameter('pickup_mode_enabled', False)
+		self.declare_parameter('go_home_after_waypoints', False)
+		self.declare_parameter('full_rotation_on_waypoint', False)
+		self.declare_parameter('use_ratio_on_density', False)
+
 		# Declaring Map Parameters
 		self.declare_parameter('map_path', '')
 		self.declare_parameter('slam_map_name', 'slam_map')
@@ -641,6 +789,7 @@ class MissionPlanner(Node):
 		self.declare_parameter('status_topic', '')
 		self.declare_parameter('waypoints_topic', '')
 		self.declare_parameter('navigate_action_name', '')
+		self.declare_parameter('spin_action_name', 'spin')
 		self.declare_parameter('vision_topic', '')
 		self.declare_parameter('grabber_topic', '')
 		self.declare_parameter('map_frame_id', 'map')
@@ -659,11 +808,11 @@ class MissionPlanner(Node):
 		self.declare_parameter('max_waypoints', 50)
 		self.declare_parameter('min_marginal_gain', 1e-6)
 		self.declare_parameter('action_wait_timeout_sec', 2.0)
-		self.declare_parameter('pickup_mode_enabled', False)
 		self.declare_parameter('pickup_batch_size', 5)
 		self.declare_parameter('pickup_servo_duration_sec', 1.0)
-		self.declare_parameter('go_home_after_waypoints', False)
 		self.declare_parameter('detected_object_queue_limit', 100)
+		self.declare_parameter('rotation_speed_on_waypoint_deg', 50)
+		self.declare_parameter('greedy_coverage_ratio', 1.0)
 
 		# Getting Mission Location and ROI from the Mission File
 		location_dir = '~/.ros/ff_magpie'
@@ -710,6 +859,13 @@ class MissionPlanner(Node):
 		except FileNotFoundError:
 			self.density_map_path = ''
 
+		# Options
+		self.pickup_mode_enabled 		= bool(self.get_parameter('pickup_mode_enabled').value)
+		self.go_home_after_waypoints 	= bool(self.get_parameter('go_home_after_waypoints').value)
+		self.full_rotation_on_waypoint 	= bool(self.get_parameter('full_rotation_on_waypoint').value)
+		self.use_ratio_on_density 		= bool(self.get_parameter('use_ratio_on_density').value)
+
+
 		# Getting Mission Planning Parameters as properties
 		self.resolution_m					= float(self.get_parameter('map_resolution_m').value)
 		self.rover_radius_m 				= float(self.get_parameter('rover_radius_m').value)
@@ -724,13 +880,11 @@ class MissionPlanner(Node):
 		self.max_waypoints 					= int(self.get_parameter('max_waypoints').value)
 		self.min_marginal_gain 				= float(self.get_parameter('min_marginal_gain').value)
 		self.action_wait_timeout_sec 		= float(self.get_parameter('action_wait_timeout_sec').value)
-		self.pickup_mode_enabled 			= bool(self.get_parameter('pickup_mode_enabled').value)
 		self.pickup_batch_size 				= int(self.get_parameter('pickup_batch_size').value)
 		self.pickup_servo_duration_sec 		= float(self.get_parameter('pickup_servo_duration_sec').value)
-		self.go_home_after_waypoints 		= bool(self.get_parameter('go_home_after_waypoints').value)
 		self.detected_object_queue_limit 	= int(self.get_parameter('detected_object_queue_limit').value)
-
-		# Getting ROS Communication Parameters as properties
+		self.rotation_speed_on_waypoint_rad = float(self.get_parameter('rotation_speed_on_waypoint_deg').value) * math.pi / 180.0
+		self.greedy_coverage_ratio			= float(self.get_parameter('greedy_coverage_ratio').value)
 		self.map_frame_id = str(self.get_parameter('map_frame_id').value)
 
 		if not math.isfinite(self.resolution_m) or self.resolution_m <= 0.0:			raise ValueError('map_resolution_m must be greater than zero')
@@ -745,8 +899,6 @@ class MissionPlanner(Node):
 		if not self.heading_deg:														raise ValueError('headings_deg must contain at least one heading')
 		if (not math.isfinite(self.action_wait_timeout_sec) or self.action_wait_timeout_sec <= 0.0):		raise ValueError('action_wait_timeout_sec must be greater than zero')
 		if (not math.isfinite(self.pickup_servo_duration_sec) or self.pickup_servo_duration_sec <= 0.0):	raise ValueError('pickup_servo_duration_sec must be greater than zero')
-		
-
 		self.cone_offsets = {
 			degree: precompute_fov_cone_offsets(
 				math.radians(degree),
@@ -758,6 +910,27 @@ class MissionPlanner(Node):
 			for degree in self.heading_deg
 		}
 
+		# Getting ROS Communication Parameters as properties
+		vision_topic 				= str(self.get_parameter('vision_topic').value)
+		slam_pose_topic 			= str(self.get_parameter('slam_pose_topic').value)
+		density_update_topic 		= str(self.get_parameter('density_update_topic').value)
+		command_topic 				= str(self.get_parameter('command_topic').value)
+		status_topic 				= str(self.get_parameter('status_topic').value)
+		waypoints_topic 			= str(self.get_parameter('waypoints_topic').value)
+		self.navigate_action_name 	= str(self.get_parameter('navigate_action_name').value)
+		self.spin_action_name 		= str(self.get_parameter('spin_action_name').value)
+
+		self.create_subscription(PoseWithCovarianceStamped, slam_pose_topic, self.pose_callback, 10)
+		if vision_topic:	self.create_subscription(String, vision_topic, self.vision_callback, 10)
+		self.create_subscription(String, density_update_topic, self.density_map_update, 10)
+		self.create_subscription(String, command_topic, self.command_callback, 10)
+		self.status_publisher 	 = self.create_publisher(String, status_topic, 10)
+		self.waypoints_publisher = self.create_publisher(NavPath, waypoints_topic, 10)
+		self.grabber_publisher 	 = self.create_publisher(Int8MultiArray, str(self.get_parameter('grabber_topic').value), 10)
+		self._navigate_client 	 = ActionClient(self, NavigateToPose, self.navigate_action_name)
+		self._publish_grabber(False, False)
+
+		# Other
 		self.waypoints: list[CoverageWaypoint] = []
 		self._latest_pose: PoseStamped | None = None
 		self._running = False
@@ -786,24 +959,10 @@ class MissionPlanner(Node):
 		self._nav_wait_started_at = None
 		self._phase = 'idle'
 		self._phase_before_pause = 'idle'
-
-		vision_topic 				= str(self.get_parameter('vision_topic').value)
-		slam_pose_topic 			= str(self.get_parameter('slam_pose_topic').value)
-		density_update_topic 		= str(self.get_parameter('density_update_topic').value)
-		command_topic 				= str(self.get_parameter('command_topic').value)
-		status_topic 				= str(self.get_parameter('status_topic').value)
-		waypoints_topic 			= str(self.get_parameter('waypoints_topic').value)
-		self.navigate_action_name 	= str(self.get_parameter('navigate_action_name').value)
-
-		self.create_subscription(PoseWithCovarianceStamped, slam_pose_topic, self.pose_callback, 10)
-		if vision_topic:	self.create_subscription(String, vision_topic, self.vision_callback, 10)
-		self.create_subscription(String, density_update_topic, self.density_map_update, 10)
-		self.create_subscription(String, command_topic, self.command_callback, 10)
-		self.status_publisher 	 = self.create_publisher(String, status_topic, 10)
-		self.waypoints_publisher = self.create_publisher(NavPath, waypoints_topic, 10)
-		self.grabber_publisher 	 = self.create_publisher(Int8MultiArray, str(self.get_parameter('grabber_topic').value), 10)
-		self._navigate_client 	 = ActionClient(self, NavigateToPose, self.navigate_action_name)
-		self._publish_grabber(False, False)
+		self._spin_client = ActionClient(self, Spin, self.spin_action_name)
+		self._spin_wait_started_at = None
+		self._spin_remaining_yaw_rad = 0.0
+		self._spin_interrupted = False
 
 		# Shared interface names are included so a user can operate the node
 		# without first reading the source.
@@ -900,11 +1059,11 @@ class MissionPlanner(Node):
 		message.data = [int(servo), int(magnet)]
 		self.grabber_publisher.publish(message)
 
-	def _publish_status(self, status: str) -> None:
+	def _publish_status(self, status: str, color: str = GREEN) -> None:
 		message = String()
 		message.data = status
 		self.status_publisher.publish(message)
-		self.get_logger().info(f"{GREEN}{status}{RESET}")
+		self.get_logger().info(f"{color}{status}{RESET}")
 
 	def _publish_waypoints(self) -> None:
 		path = NavPath()
@@ -968,15 +1127,15 @@ class MissionPlanner(Node):
 		origin_x_m = float(origin[0])
 		origin_y_m = float(origin[1])
 		roi_mask = build_roi_mask(grid_height, grid_width, self.resolution_m, origin_x_m, origin_y_m, self.roi_bounds_m)
+		has_density_map = False
 		if self.density_map_path:
 			try:
 				self.density_map_path, reward_grid, reward_origin_x_m, reward_origin_y_m, reward_resolution_m = load_density_map(density_map_path=self.density_map_path)
-				density_grid = align_reward_grid( reward_grid, reward_resolution_m, reward_origin_x_m, reward_origin_y_m, grid_height, grid_width, self.resolution_m, origin_x_m, origin_y_m)
+				density_grid = align_reward_grid(reward_grid, reward_resolution_m, reward_origin_x_m, reward_origin_y_m, grid_height, grid_width, self.resolution_m, origin_x_m, origin_y_m)
+				has_density_map = True
 			except FileNotFoundError:
 				self.density_map_path = ''
-				density_grid = np.ones((grid_height, grid_width), dtype=np.float64)
-		else:
-			density_grid = np.ones((grid_height, grid_width), dtype=np.float64)
+
 		candidate_views = get_valid_views(free_mask, roi_mask, self.observation_stride, slam_grid, self.cone_offsets, self.heading_deg)
 
 		start_cell_rc = None
@@ -985,12 +1144,19 @@ class MissionPlanner(Node):
 			pose_col = int(math.floor((pose.position.x - origin_x_m) / self.resolution_m))
 			pose_row = int(math.floor((pose.position.y - origin_y_m) / self.resolution_m))
 			pose_cell = (pose_row, pose_col)
-			if pose_cell in cell_to_node:
-				start_cell_rc = pose_cell
+			if pose_cell in cell_to_node: start_cell_rc = pose_cell
 
-		self.waypoints = build_ordered_waypoints(candidate_views, density_grid, roi_mask, travel_graph, cell_to_node, self.resolution_m, origin_x_m, origin_y_m, self.max_waypoints, start_cell_rc, self.min_marginal_gain)
+		# Determine waypoint building yype
+		if has_density_map:
+			ratio = self.greedy_coverage_ratio if self.use_ratio_on_density else None
+			self.waypoints = build_ordered_waypoints(candidate_views, density_grid, roi_mask, travel_graph, cell_to_node, self.resolution_m, origin_x_m, origin_y_m, self.max_waypoints, start_cell_rc, self.min_marginal_gain, ratio)
+			mode_label = 'density-guided'
+		else:
+			self.waypoints = build_coverage_waypoints(free_mask, candidate_views, roi_mask, travel_graph, cell_to_node, self.resolution_m, origin_x_m, origin_y_m, self.max_waypoints, start_cell_rc, self.min_marginal_gain, coverage_target_ratio=self.greedy_coverage_ratio)
+			mode_label = 'coverage'
+
 		self._publish_waypoints()
-		self._publish_status(f'Created {len(self.waypoints)} waypoints')
+		self._publish_status(f'Created {len(self.waypoints)} {mode_label} waypoints')
 
 	def _send_waypoint(self, index: int) -> None:
 		if index < 0 or index >= len(self.waypoints):
@@ -1007,6 +1173,41 @@ class MissionPlanner(Node):
 			f'waypoint {index + 1}/{len(self.waypoints)}',
 		)
 
+	def _send_spin_goal(self, yaw_rad: float, description: str) -> None:
+		if not self._spin_client.server_is_ready():
+			now = self.get_clock().now()
+			if self._spin_wait_started_at is None:
+				self._spin_wait_started_at = now
+				self._phase = 'waiting_for_spin'
+				self._publish_status(f'Waiting for Nav2 Spin action server: {self.spin_action_name}')
+				return
+			if (now - self._spin_wait_started_at).nanoseconds / 1e9 < self.action_wait_timeout_sec:
+				return
+			self._spin_wait_started_at = None
+			self._running = False
+			self._phase = 'error'
+			self._publish_status(f'Nav2 Spin action server unavailable: {self.spin_action_name}')
+			return
+
+		self._spin_wait_started_at = None
+		self._goal_kind = 'spin'
+		self._spin_remaining_yaw_rad = yaw_rad
+		self._spin_interrupted = False
+		self._phase = 'rotating_on_waypoint'
+		self._goal_generation += 1
+		generation = self._goal_generation
+
+		goal = Spin.Goal()
+		goal.target_yaw = float(yaw_rad)
+		allowance_sec = max(5.0, (2.0 * math.pi / max(self.rotation_speed_on_waypoint_rad, 0.1)) * 3.0)
+		sec = int(allowance_sec)
+		goal.time_allowance = Duration(sec=sec, nanosec=int((allowance_sec - sec) * 1e9))
+		goal.disable_collision_checks = False
+
+		future = self._spin_client.send_goal_async(goal)
+		future.add_done_callback(lambda f: self._goal_response_callback(f, generation))
+		self._publish_status(f'sending {description}')
+
 	def _send_navigation_goal(self, x: float, y: float, yaw: float, kind: str, description: str) -> None:
 		# if not self._navigate_client.wait_for_server(timeout_sec=self.action_wait_timeout_sec):
 		# 	if kind == 'pickup':	self._requeue_active_detection()
@@ -1020,7 +1221,7 @@ class MissionPlanner(Node):
 			if self._nav_wait_started_at is None:
 				self._nav_wait_started_at = now
 				self._phase = 'waiting_for_nav2'
-				self._publish_status(f'Waiting for Nav2 action server: {self.navigate_action_name}')
+				self._publish_status(f'Waiting for Nav2 action server: {self.navigate_action_name}', YELLOW)
 				return
 
 			elapsed = (now - self._nav_wait_started_at).nanoseconds / 1e9
@@ -1034,7 +1235,7 @@ class MissionPlanner(Node):
 			self._nav_wait_started_at = None
 			self._running = False
 			self._phase = 'error'
-			self._publish_status(f'Nav2 action server unavailable: {self.navigate_action_name}')
+			self._publish_status(f'Nav2 action server unavailable: {self.navigate_action_name}', RED)
 			return
 
 		# Server is ready — clear the timer and send the goal immediately
@@ -1060,7 +1261,7 @@ class MissionPlanner(Node):
 		goal.pose.pose.orientation.w = math.cos(yaw * 0.5)
 		goal_future = self._navigate_client.send_goal_async(goal)
 		goal_future.add_done_callback(lambda future: self._goal_response_callback(future, generation))
-		self._publish_status(f'sending {description}')
+		self._publish_status(f'Sending {description}')
 
 	def _goal_response_callback(self, future, generation: int) -> None:
 		goal_handle = future.result()
@@ -1081,9 +1282,9 @@ class MissionPlanner(Node):
 		if self._pause_pending:
 			self._pause_pending = False
 			if self._running and not self._paused:	self._resend_active_goal()
-			else:									self._publish_status(f'paused during {self._phase_before_pause}')
+			else:									self._publish_status(f'paused during {self._phase_before_pause}', YELLOW)
 			return
-		if self._paused:							self._publish_status(f'paused during {self._phase_before_pause}'); return
+		if self._paused:							self._publish_status(f'paused during {self._phase_before_pause}', YELLOW); return
 		if not self._running:						return
 
 		result = future.result()
@@ -1094,7 +1295,14 @@ class MissionPlanner(Node):
 		completed_kind = self._goal_kind
 		self._goal_kind = None
 		self._goal_target = None
-		if completed_kind == 'waypoint':
+		if   completed_kind == 'waypoint':
+			if self.full_rotation_on_waypoint:
+				self._send_spin_goal(2.0 * math.pi, f'full rotation at waypoint {self._active_index + 1}/{len(self.waypoints)}')
+			else:
+				self._next_waypoint_index = self._active_index + 1
+				self._process_queue_or_waypoints()
+		elif completed_kind == 'spin':
+			self._spin_remaining_yaw_rad = 0.0
 			self._next_waypoint_index = self._active_index + 1
 			self._process_queue_or_waypoints()
 		elif completed_kind == 'pickup':
@@ -1118,6 +1326,9 @@ class MissionPlanner(Node):
 		self._publish_status(reason)
 
 	def _resend_active_goal(self) -> None:
+		if self._goal_kind == 'spin':
+			self._send_spin_goal(self._spin_remaining_yaw_rad, 'resume spin')
+			return
 		if self._goal_kind is None or self._goal_target is None:
 			self._process_queue_or_waypoints()
 			return
@@ -1292,6 +1503,8 @@ class MissionPlanner(Node):
 		self._pickup_motion_interrupted = False
 		self._active_index = -1
 		self._phase = 'stopped'
+		self._spin_interrupted = False
+		self._spin_remaining_yaw_rad = 0.0
 		self._publish_grabber(False, bool(self._held_objects))
 		if publish_status:
 			self._publish_status('mission stopped')
@@ -1302,7 +1515,8 @@ class MissionPlanner(Node):
 			if   command == 'create':	self.create_waypoints()
 			elif command == 'start':	self._start_mission()
 			elif command == 'pause':
-				if not self._running:	self._publish_status('mission is not running'); return
+				if not self._running:			self._publish_status('mission is not running'); return
+				if self._goal_kind == 'spin':	self._spin_interrupted = True
 				self._phase_before_pause = self._phase
 				self._paused = True
 				self._phase = 'paused'
@@ -1319,6 +1533,7 @@ class MissionPlanner(Node):
 				self._phase = self._phase_before_pause
 				if self._pause_pending:		return
 				if self._pickup_motion_interrupted:		self._start_pickup_motion()
+				elif self._spin_interrupted:			self._send_spin_goal(self._spin_remaining_yaw_rad, 'resume spin')
 				else:									self._resend_active_goal()
 			elif command in ('stop', 'quit', 'exit'):	self._stop_mission()
 			elif command == 'status':

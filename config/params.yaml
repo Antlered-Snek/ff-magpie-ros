@@ -90,8 +90,10 @@ mqtt_bridge:
 
 mission_planner:
   ros__parameters:
-    pickup_mode_enabled: false # Opt in to retrieving detections from vision_topic
-    go_home_after_waypoints: false # Pickup batches still return home to drop off
+    pickup_mode_enabled: false        # Pickup bolts. Pickup batches still return home to drop off
+    go_home_after_waypoints: false    # Go home after goin though all waypoints. Home = Start Area
+    full_rotation_on_waypoint: false  # Full 360 rotation when reaching a waypoint
+    use_ratio_on_density: false       # For tuning number of waypoints. If true, uses greedy_coverage_ratio on density map too
     map_path: <LOCATION>/map
     slam_map_name: slam_map
     nav2_map_name: nav2_map
@@ -102,12 +104,13 @@ mission_planner:
     vision_topic: /camera/telemetry
     waypoints_topic: /mission_planner/waypoints
     navigate_action_name: /navigate_to_pose
+    spin_action_name: /spin
     grabber_topic: /grabber/command
     map_frame_id: map
     density_map_dir: <LOCATION>/dataset_histogram
     density_map_name: detection_density
-    rover_radius_m: 0.25
-    observation_stride: 10
+    rover_radius_m: 0.12
+    observation_stride: 5
     map_resolution_m: 0.10
     camera_range_min_m: 0.05
     camera_range_max_m: 0.40
@@ -122,17 +125,5 @@ mission_planner:
     pickup_batch_size: 5
     pickup_servo_duration_sec: 1.0
     detected_object_queue_limit: 100
-
-nav2_differential_clamp:
-  ros__parameters:
-    global_frame: map
-    base_frame: base_link
-    plan_topic: /plan
-    cmd_vel_topic: cmd_vel_smoothed
-    lookahead_dist: 0.65
-    goal_xy_tol: 0.22
-    drive_speed: 0.55       # Above 0.5 m/s minimum physical speed
-    rotate_speed: 0.80      # rad/s
-    enter_rotate_rad: 0.15  # ~23 deg
-    exit_rotate_rad: 0.15   # ~8.6 deg
-    control_hz: 20.0
+    rotation_speed_on_waypoint_deg: 50
+    greedy_coverage_ratio: 0.60

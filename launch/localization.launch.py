@@ -196,7 +196,7 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 			'params_file': nav2_params_file,
 			'use_sim_time': 'false',
 			'autostart': 'true',
-			'use_composition': 'true',
+			'use_composition': 'false',
 			'container_name': container_name,
 		}.items(),
 	)
