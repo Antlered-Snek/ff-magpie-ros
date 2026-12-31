@@ -17,9 +17,6 @@ from std_msgs.msg import Float32MultiArray, Int8MultiArray, MultiArrayDimension
 # Configs
 SERIAL_RETRY_INTERVAL = 2.0
 MAX_LINES_PER_TICK = 20
-ANGULAR_ENTER = 0.12	# rad/s: switch into pure turn mode (less than rotate_to_heading_angular_vel)
-ANGULAR_EXIT  = 0.05	# rad/s: stay in turn mode until turn slows below this
-LINEAR_DEADBAND = 0.3	# m/s
 
 
 # ANSI Colors
@@ -175,26 +172,8 @@ class SerialBridge(Node):
 		)
 
 	def _cmd_vel_callback(self, message: Twist) -> None:
-		raw_linear = float(message.linear.x)
-		raw_angular = float(message.angular.z)
-
-		# Track whether we are currently in turn-in-place mode
-		if self._rotating:
-			if abs(raw_angular) <= ANGULAR_EXIT:
-				self._rotating = False
-		elif abs(raw_angular) >= ANGULAR_ENTER:
-			self._rotating = True
-
-		if self._rotating:
-			linear = 0.0
-			angular = raw_angular
-		elif abs(raw_linear) > LINEAR_DEADBAND:
-			linear = raw_linear
-			angular = 0.0
-		else:
-			linear = 0.0
-			angular = 0.0
-
+		linear = float(message.linear.x)
+		angular = float(message.angular.z)
 		if linear != self._linear or angular != self._angular:
 			self._linear = linear
 			self._angular = angular

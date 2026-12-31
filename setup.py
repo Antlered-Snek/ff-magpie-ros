@@ -38,7 +38,6 @@ setup(
             'pilot_interface = ff_magpie_ros.pilot_interface:main',
             'map_saver = ff_magpie_ros.map_saver:main',
             'mission_planner = ff_magpie_ros.mission_planner:main',
-            'nav2_differential_clamp = ff_magpie_ros.nav2_differential_clamp:main'
         ],
     },
 )

@@ -33,10 +33,10 @@ slam_toolbox:
 
     use_scan_matching: true
     use_scan_barycenter: true
-    minimum_travel_distance: 0.3
-    minimum_travel_heading: 0.15
+    minimum_travel_distance: 0.2
+    minimum_travel_heading: 0.5
     check_min_dist_and_heading_precisely: false
-    scan_buffer_size: 5
+    scan_buffer_size: 20
     scan_buffer_maximum_scan_distance: 10.0
     link_match_minimum_response_fine: 0.5
     link_scan_maximum_distance: 2.0

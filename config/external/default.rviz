@@ -6,7 +6,9 @@ Panels:
       Expanded:
         - /Global Options1
         - /Map1
+        - /LocalCostmap1
         - /LaserScan1
+        - /PolygonStop1
         - /TF1
       Splitter Ratio: 0.5
     Tree Height: 420
@@ -14,6 +16,7 @@ Visualization Manager:
   Class: ""
   Displays:
     - Alpha: 0.7
+      Class: rviz_default_plugins/Map
       Color Scheme: map
       Draw Behind: true
       Enabled: true
@@ -25,7 +28,35 @@ Visualization Manager:
         Reliability Policy: Reliable
         Value: /map
       Update Topic: /map_updates
+      Value: true
+    - Alpha: 0.2
       Class: rviz_default_plugins/Map
+      Color Scheme: costmap
+      Draw Behind: false
+      Enabled: true
+      Name: LocalCostmap
+      Topic:
+        Depth: 1
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /local_costmap/costmap
+      Update Topic: /local_costmap/costmap_updates
+      Value: true
+    - Alpha: 0.4
+      Class: rviz_default_plugins/Map
+      Color Scheme: costmap
+      Draw Behind: false
+      Enabled: false
+      Name: GlobalCostmap
+      Topic:
+        Depth: 1
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /global_costmap/costmap
+      Update Topic: /global_costmap/costmap_updates
+      Value: true
     - Alpha: 1
       Class: rviz_default_plugins/LaserScan
       Color: 255; 0; 0
@@ -46,6 +77,18 @@ Visualization Manager:
         Reliability Policy: Best Effort
         Value: /scan
       Use Fixed Frame: true
+    - Alpha: 1
+      Class: rviz_default_plugins/Polygon
+      Color: 255; 165; 0
+      Enabled: true
+      Name: PolygonStop
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /polygon_stop
+      Value: true
     - Class: rviz_default_plugins/TF
       Enabled: true
       Frame Timeout: 15
@@ -57,6 +100,13 @@ Visualization Manager:
       Show Axes: true
       Show Names: false
       Update Interval: 0
+    - Class: rviz_default_plugins/Path
+      Name: RouteLine
+      Color: 0; 255; 0
+      Topic:
+        Value: /plan
+      Enabled: true
+
   Enabled: true
   Global Options:
     Background Color: 48; 48; 48

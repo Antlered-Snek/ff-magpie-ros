@@ -118,8 +118,7 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 	slam_map_file	 = LaunchConfiguration('slam_map_file').perform(context).strip()
 	nav2_params_file = LaunchConfiguration('nav2_params_file')
 
-	skip_nodes = {"route_server", "docking_server", "following_server", "waypoint_follower",
-	              "controller_server", "smoother_server", "velocity_smoother",}
+	skip_nodes = {"route_server", "docking_server", "following_server", "waypoint_follower",}
 	active_nav2_nodes: list = [
 		name for name in get_navigation_nodes(context)
 		if name not in skip_nodes
@@ -169,13 +168,6 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 		# output='screen',
 		parameters=[cust_params_file],
 	)
-	nav2_differential_clamp = Node(
-		package='ff_magpie_ros',
-		executable='nav2_differential_clamp',
-		name='nav2_differential_clamp',
-		# output='screen',
-		parameters=[cust_params_file],
-	)
 	# map_saver = Node(
 	# 	package='ff_magpie_ros',
 	# 	executable='map_saver',
@@ -218,7 +210,7 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 	share_node['nav2'] = nav2
 
 	return [ 
-		*composable_nodes, ekf_node, nav2_differential_clamp,
+		*composable_nodes, ekf_node,
 		vision_bridge, lidar_parser, serial_bridge, histogram_generator, mission_planner, mqtt_bridge
 	]
 
