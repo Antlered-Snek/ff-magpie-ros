@@ -96,7 +96,7 @@ mission_planner:
     pickup_mode_enabled: false        # Pickup bolts. Pickup batches still return home to drop off
     go_home_after_waypoints: false    # Go home after goin though all waypoints. Home = Start Area
     full_rotation_on_waypoint: false  # Full 360 rotation when reaching a waypoint
-    use_ratio_on_density: false       # For tuning number of waypoints. If true, uses greedy_coverage_ratio on density map too
+    use_ratio_on_density: true        # For tuning number of waypoints. If true, uses greedy_coverage_ratio on density map too
     map_path: <LOCATION>/map
     slam_map_name: slam_map
     nav2_map_name: nav2_map

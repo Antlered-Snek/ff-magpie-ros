@@ -15,8 +15,8 @@ import rclpy
 from ament_index_python.packages import get_package_share_directory
 from action_msgs.msg import GoalStatus
 from builtin_interfaces.msg import Duration
-from geometry_msgs.msg import PoseStamped
-from geometry_msgs.msg import PoseWithCovarianceStamped
+from geometry_msgs.msg import Point, PoseStamped, PoseWithCovarianceStamped
+from visualization_msgs.msg import Marker
 from nav_msgs.msg import Path as NavPath
 from nav2_msgs.action import NavigateToPose, Spin
 from rclpy.action import ActionClient
@@ -1112,18 +1112,24 @@ class MissionPlanner(Node):
 		self.get_logger().info(f"{color}{status}{RESET}")
 
 	def _publish_waypoints(self) -> None:
-		path = NavPath()
-		path.header.stamp = self.get_clock().now().to_msg()
-		path.header.frame_id = self.map_frame_id
-		for waypoint in self.waypoints:
-			pose = PoseStamped()
-			pose.header = path.header
-			pose.pose.position.x = waypoint.world_x_m
-			pose.pose.position.y = waypoint.world_y_m
-			pose.pose.orientation.z = math.sin(waypoint.yaw_rad * 0.5)
-			pose.pose.orientation.w = math.cos(waypoint.yaw_rad * 0.5)
-			path.poses.append(pose)
-		self.waypoints_publisher.publish(path)
+		RADIUS = 0.30	# Ideally same size as xy_goal_tolerance
+		msg = Marker()
+		msg.header.stamp = self.get_clock().now().to_msg()
+		msg.header.frame_id = self.map_frame_id
+		msg.ns = 'explore_waypoints'
+		msg.id = 0
+		msg.type = Marker.SPHERE_LIST
+		msg.action = Marker.ADD
+		msg.pose.orientation.w = 1.0
+		msg.scale.x = RADIUS;	msg.scale.y = RADIUS;	msg.scale.z = RADIUS
+		msg.color.r = 0.1	;	msg.color.g = 0.6	;	msg.color.b = 1.0	;	msg.color.a = 1.0
+
+		# Every waypoint is a Point in the Marker Object
+		for waypoint in self.waypoints[:50]:
+			pt = Point()
+			pt.x = float(waypoint.world_x_m)	;	pt.y = float(waypoint.world_y_m)	;	pt.z = 0.05
+			msg.points.append(pt)
+		self.waypoints_publisher.publish(msg)
 
 	def create_waypoints(self) -> None:
 		"""
@@ -1192,17 +1198,19 @@ class MissionPlanner(Node):
 			pose_cell = (pose_row, pose_col)
 			if pose_cell in cell_to_node: start_cell_rc = pose_cell
 
-		# Determine waypoint building yype
-		if has_density_map:
-			ratio = self.greedy_coverage_ratio if self.use_ratio_on_density else None
-			self.waypoints = build_ordered_waypoints(candidate_views, density_grid, roi_mask, travel_graph, cell_to_node, self.resolution_m, origin_x_m, origin_y_m, self.max_waypoints, start_cell_rc, self.min_marginal_gain, ratio)
-			mode_label = 'density-guided'
-		else:
-			self.waypoints = build_coverage_waypoints(free_mask, candidate_views, roi_mask, travel_graph, cell_to_node, self.resolution_m, origin_x_m, origin_y_m, self.max_waypoints, start_cell_rc, self.min_marginal_gain, 1e-6, self.greedy_coverage_ratio, self.novelty_boost, self.novelty_mult)
-			mode_label = 'coverage'
-
+		self.waypoints = build_coverage_waypoints(free_mask, candidate_views, roi_mask, travel_graph, cell_to_node, self.resolution_m, origin_x_m, origin_y_m, self.max_waypoints, start_cell_rc, self.min_marginal_gain, 1e-6, self.greedy_coverage_ratio, self.novelty_boost, self.novelty_mult)
 		self._publish_waypoints()
-		self._publish_status(f'Created {len(self.waypoints)} {mode_label} waypoints')
+		self._publish_status(f'Created {len(self.waypoints)} waypoints')
+
+		# Determine waypoint building type (removed due to time constraints)
+		# if has_density_map:
+		# 	ratio = self.greedy_coverage_ratio if self.use_ratio_on_density else None
+		# 	self.waypoints = build_ordered_waypoints(candidate_views, density_grid, roi_mask, travel_graph, cell_to_node, self.resolution_m, origin_x_m, origin_y_m, self.max_waypoints, start_cell_rc, self.min_marginal_gain, ratio)
+		# 	mode_label = 'density-guided'
+		# else:
+		# 	self.waypoints = build_coverage_waypoints(free_mask, candidate_views, roi_mask, travel_graph, cell_to_node, self.resolution_m, origin_x_m, origin_y_m, self.max_waypoints, start_cell_rc, self.min_marginal_gain, 1e-6, self.greedy_coverage_ratio, self.novelty_boost, self.novelty_mult)
+		# 	mode_label = 'coverage'
+		# self._publish_status(f'Created {len(self.waypoints)} {mode_label} waypoints')
 
 	def _send_waypoint(self, index: int) -> None:
 		if index < 0 or index >= len(self.waypoints):

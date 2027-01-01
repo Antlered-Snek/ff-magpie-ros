@@ -38,6 +38,8 @@ setup(
             'pilot_interface = ff_magpie_ros.pilot_interface:main',
             'map_saver = ff_magpie_ros.map_saver:main',
             'mission_planner = ff_magpie_ros.mission_planner:main',
+            'place_test_fasteners = ff_magpie_ros.scripts.place_test_fasteners:main',
+            'npz_viewer = ff_magpie_ros.scripts.npz_viewer:main',
         ],
     },
 )

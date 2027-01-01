@@ -54,12 +54,12 @@ def get_maixcam_test_nodes(context, share_node: dict[str, Node]) -> list:
 
 
 def get_maixcam_test_scripts(context, share_node: dict[str, Node]) -> list:
-	"""Launch the external MaixCAM SSH session."""
+	"""Launch the external MaixCAM SSH session.""" 
 	ssh_script = launch_maixcam_ssh(context, share_node['vision_bridge'], 'params_file')
 	fake_pose_publish = ExecuteProcess(
 		cmd=[
 			'ros2', 'topic', 'pub', '-r', '10',
-			'/slam_toolbox/pose',
+			'/pose',
 			'geometry_msgs/msg/PoseWithCovarianceStamped',
 			"{header: {frame_id: 'map'}, pose: {pose: {position: {x: 0.0, y: 0.0, z: 0.0}, orientation: {x: 0.0, y: 0.0, z: 0.0, w: 1.0}}}}",
 		],

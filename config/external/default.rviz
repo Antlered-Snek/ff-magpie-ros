@@ -133,6 +133,19 @@ Visualization Manager:
         Reliability Policy: Reliable
         Value: /camera/point
       Value: true
+    - Class: rviz_default_plugins/Marker        # Waypoints
+      Enabled: true
+      Name: Explore Waypoints
+      Namespaces:
+        {}
+      Topic:
+        Depth: 1
+        Durability Policy: Transient Local
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /mission_planner/waypoints
+      Value: true
 
   Enabled: true
   Global Options:
@@ -159,6 +172,11 @@ Visualization Manager:
         History Policy: Keep Last
         Reliability Policy: Reliable
         Value: /goal_pose
+    - Class: rviz_default_plugins/PublishPoint
+      Single click: true
+      Topic:
+        Value: /my_probe_point
+
   Value: true
   Views:
     Current:

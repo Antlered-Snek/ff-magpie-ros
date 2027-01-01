@@ -1,4 +1,5 @@
 location_dir: ~/.ros/ff_magpie/test_room
+# All-zero ROI bounds allow placement anywhere on the map.
 roi_limits_m:
   min_x: 0
   max_x: 0

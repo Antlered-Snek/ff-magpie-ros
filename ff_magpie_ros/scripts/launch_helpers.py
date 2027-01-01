@@ -7,8 +7,8 @@ from typing import Any
 
 import yaml
 from ament_index_python.packages import get_package_share_directory
-from launch.actions import EmitEvent, ExecuteProcess, RegisterEventHandler, LogInfo
-from launch.event_handlers import OnProcessExit
+from launch.actions import EmitEvent, ExecuteProcess, RegisterEventHandler, OpaqueFunction
+from launch.event_handlers import OnProcessExit, OnShutdown
 from launch.events import Shutdown, matches_action
 from launch.events.process import ShutdownProcess
 from launch.substitutions import LaunchConfiguration
@@ -30,7 +30,7 @@ ssh_wait_path = str(pkg_share / 'scripts' / 'ssh_wait.py')
 
 
 
-def launch_maixcam_ssh(context: Any, camera_action: Any, params_file_name: str) -> list[Any]:
+def launch_maixcam_ssh(context: Any, camera_action: Any, params_file_name: str, wait_script_path: str = ssh_wait_path) -> list[Any]:
 	"""Wait for SSH, then open a terminal for the interactive camera session."""
 	params_file = Path(LaunchConfiguration(params_file_name).perform(context)).expanduser()
 	with params_file.open(encoding='utf-8') as config_file:
@@ -84,7 +84,7 @@ def launch_maixcam_ssh(context: Any, camera_action: Any, params_file_name: str) 
 	ssh_process = ExecuteProcess(
 		cmd=[
 			'python3',
-			ssh_wait_path,
+			wait_script_path,
 			host,
 			password,
 			'-tt',
@@ -112,51 +112,52 @@ def launch_maixcam_ssh(context: Any, camera_action: Any, params_file_name: str) 
 	]
 
 
+
 def launch_nav2_after_slam_pose(nav2_action: Any) -> list[Any]:
-    """Start Nav2 after receiving the first localized /pose message via rclpy."""
-    wait_script = textwrap.dedent(
-        """
-        import sys
-        import rclpy
-        from rclpy.node import Node
-        from geometry_msgs.msg import PoseWithCovarianceStamped
+	"""Start Nav2 after receiving the first localized /pose message via rclpy."""
+	wait_script = textwrap.dedent(
+		"""
+		import sys
+		import rclpy
+		from rclpy.node import Node
+		from geometry_msgs.msg import PoseWithCovarianceStamped
 
-        rclpy.init()
-        node = Node("wait_for_slam_pose")
-        received = []
+		rclpy.init()
+		node = Node("wait_for_slam_pose")
+		received = []
 
-        def on_pose(msg):
-            if not received:
-                received.append(msg)
+		def on_pose(msg):
+			if not received:
+				received.append(msg)
 
-        node.create_subscription(PoseWithCovarianceStamped, "/pose", on_pose, 1)
-        print("[wait_for_slam_pose] waiting on /pose...", flush=True)
+		node.create_subscription(PoseWithCovarianceStamped, "/pose", on_pose, 1)
+		print("[wait_for_slam_pose] waiting on /pose...", flush=True)
 
-        try:
-            while rclpy.ok() and not received:
-                rclpy.spin_once(node, timeout_sec=0.2)
-        except KeyboardInterrupt:
-            pass
-        finally:
-            got_pose = bool(received)
-            node.destroy_node()
-            if rclpy.ok():
-                rclpy.shutdown()
+		try:
+			while rclpy.ok() and not received:
+				rclpy.spin_once(node, timeout_sec=0.2)
+		except KeyboardInterrupt:
+			pass
+		finally:
+			got_pose = bool(received)
+			node.destroy_node()
+			if rclpy.ok():
+				rclpy.shutdown()
 
-        if got_pose:
-            print("[wait_for_slam_pose] received /pose, starting Nav2", flush=True)
-            sys.exit(0)
-        sys.exit(1)
-        """
-    ).strip()
-    wait_for_slam_pose = ExecuteProcess(cmd=["python3", "-c", wait_script], output="screen")
-    def start_nav2(event: Any, context: Any) -> list[Any]:
-        if event.returncode == 0:	return [nav2_action]
-        return [EmitEvent(event=Shutdown(reason="Stopped before receiving /pose; Nav2 was not started."))]
-    return [
-        wait_for_slam_pose,
-        RegisterEventHandler(OnProcessExit(target_action=wait_for_slam_pose, on_exit=start_nav2)),
-    ]
+		if got_pose:
+			print("[wait_for_slam_pose] received /pose, starting Nav2", flush=True)
+			sys.exit(0)
+		sys.exit(1)
+		"""
+	).strip()
+	wait_for_slam_pose = ExecuteProcess(cmd=["python3", "-c", wait_script], output="screen")
+	def start_nav2(event: Any, context: Any) -> list[Any]:
+		if event.returncode == 0:	return [nav2_action]
+		return [EmitEvent(event=Shutdown(reason="Stopped before receiving /pose; Nav2 was not started."))]
+	return [
+		wait_for_slam_pose,
+		RegisterEventHandler(OnProcessExit(target_action=wait_for_slam_pose, on_exit=start_nav2)),
+	]
 
 
 def load_location_name(mission_file: Path) -> str:
@@ -221,133 +222,133 @@ def launch_lifecycle(node_name: str) -> ExecuteProcess:
 
 
 def launch_ready_notifier() -> list:
-    NOTIFIER_NODE = r"""
-    import html, os, shutil, subprocess, sys, time, traceback
-    try:
-        import rclpy
-        from lifecycle_msgs.msg import State
-        from lifecycle_msgs.srv import GetState
+	NOTIFIER_NODE = r"""
+	import html, os, shutil, subprocess, sys, time, traceback
+	try:
+		import rclpy
+		from lifecycle_msgs.msg import State
+		from lifecycle_msgs.srv import GetState
 
-        RED = "\033[91m"
-        GREEN = "\033[92m"
-        RESET = "\033[0m"
+		RED = "\033[91m"
+		GREEN = "\033[92m"
+		RESET = "\033[0m"
 
-        required_nodes = [
-            "/ekf_filter_node",
-        ]
-        lifecycle_nodes = [
-            "/slam_toolbox",
-            "/controller_server",
-            "/planner_server",
-            "/bt_navigator",
-        ]
-        timeout_sec = 60.0
+		required_nodes = [
+			"/ekf_filter_node",
+		]
+		lifecycle_nodes = [
+			"/slam_toolbox",
+			"/controller_server",
+			"/planner_server",
+			"/bt_navigator",
+		]
+		timeout_sec = 60.0
 
-        def normalize_fqn(ns: str, name: str) -> str:
-            ns_clean = "/" + ns.strip("/") if ns.strip("/") else ""
-            return f"{ns_clean}/{name.lstrip('/')}"
+		def normalize_fqn(ns: str, name: str) -> str:
+			ns_clean = "/" + ns.strip("/") if ns.strip("/") else ""
+			return f"{ns_clean}/{name.lstrip('/')}"
 
-        def notify(title, body, ok=True):
-            print("\a", end="", flush=True)
-            if shutil.which("notify-send") and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-                urgency = "normal" if ok else "critical"
-                icon = "dialog-information" if ok else "dialog-error"
-                safe_body = html.escape(body)
-                subprocess.run(
-                    ["notify-send", "-u", urgency, "-i", icon, title, f"<b>{safe_body}</b>"],
-                    check=False,
-                )
-            sound = "/usr/share/sounds/freedesktop/stereo/complete.oga"
-            if os.path.exists(sound):
-                if shutil.which("paplay"):
-                    subprocess.run(["paplay", sound], check=False)
-                elif shutil.which("canberra-gtk-play"):
-                    subprocess.run(["canberra-gtk-play", "-i", "complete"], check=False)
+		def notify(title, body, ok=True):
+			print("\a", end="", flush=True)
+			if shutil.which("notify-send") and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+				urgency = "normal" if ok else "critical"
+				icon = "dialog-information" if ok else "dialog-error"
+				safe_body = html.escape(body)
+				subprocess.run(
+					["notify-send", "-u", urgency, "-i", icon, title, f"<b>{safe_body}</b>"],
+					check=False,
+				)
+			sound = "/usr/share/sounds/freedesktop/stereo/complete.oga"
+			if os.path.exists(sound):
+				if shutil.which("paplay"):
+					subprocess.run(["paplay", sound], check=False)
+				elif shutil.which("canberra-gtk-play"):
+					subprocess.run(["canberra-gtk-play", "-i", "complete"], check=False)
 
-        rclpy.init()
-        node = None
-        exit_code = 1
-        missing = []
+		rclpy.init()
+		node = None
+		exit_code = 1
+		missing = []
 
-        try:
-            node = rclpy.create_node("launch_ready_notifier")
-            clients = {
-                n: node.create_client(GetState, f"{n.rstrip('/')}/get_state")
-                for n in lifecycle_nodes
-            }
-            pending = {}
-            active = set()
-            deadline = time.monotonic() + timeout_sec
+		try:
+			node = rclpy.create_node("launch_ready_notifier")
+			clients = {
+				n: node.create_client(GetState, f"{n.rstrip('/')}/get_state")
+				for n in lifecycle_nodes
+			}
+			pending = {}
+			active = set()
+			deadline = time.monotonic() + timeout_sec
 
-            while rclpy.ok() and time.monotonic() < deadline:
-                rclpy.spin_once(node, timeout_sec=0.25)
+			while rclpy.ok() and time.monotonic() < deadline:
+				rclpy.spin_once(node, timeout_sec=0.25)
 
-                discovered = {
-                    normalize_fqn(ns, name)
-                    for name, ns in node.get_node_names_and_namespaces()
-                }
-                missing = [n for n in required_nodes if n not in discovered]
+				discovered = {
+					normalize_fqn(ns, name)
+					for name, ns in node.get_node_names_and_namespaces()
+				}
+				missing = [n for n in required_nodes if n not in discovered]
 
-                for name, client in clients.items():
-                    if name in active:
-                        pending.pop(name, None)
-                        continue
+				for name, client in clients.items():
+					if name in active:
+						pending.pop(name, None)
+						continue
 
-                    entry = pending.get(name)
-                    if entry is not None:
-                        fut, sent_at = entry
-                        if fut.done():
-                            pending.pop(name, None)
-                            try:
-                                resp = fut.result()
-                            except Exception:
-                                resp = None
-                            if resp is not None and resp.current_state.id == State.PRIMARY_STATE_ACTIVE:
-                                active.add(name)
-                            continue
-                        if time.monotonic() - sent_at >= 2.0:
-                            # Drop stale reference; ignore if it completes later.
-                            pending.pop(name, None)
-                            continue
+					entry = pending.get(name)
+					if entry is not None:
+						fut, sent_at = entry
+						if fut.done():
+							pending.pop(name, None)
+							try:
+								resp = fut.result()
+							except Exception:
+								resp = None
+							if resp is not None and resp.current_state.id == State.PRIMARY_STATE_ACTIVE:
+								active.add(name)
+							continue
+						if time.monotonic() - sent_at >= 2.0:
+							# Drop stale reference; ignore if it completes later.
+							pending.pop(name, None)
+							continue
 
-                    if client.service_is_ready():
-                        pending[name] = (client.call_async(GetState.Request()), time.monotonic())
+					if client.service_is_ready():
+						pending[name] = (client.call_async(GetState.Request()), time.monotonic())
 
-                missing.extend(f"{n} (not active)" for n in lifecycle_nodes if n not in active)
-                if not missing:
-                    msg = "Everything has launched and is active"
-                    node.get_logger().info(f"{GREEN}{msg}{RESET}")
-                    notify("ROS 2 Ready", msg, ok=True)
-                    exit_code = 0
-                    break
-            else:
-                if rclpy.ok():
-                    msg = f"Timed out waiting on: {', '.join(missing)}"
-                    node.get_logger().error(f"{RED}{msg}{RESET}")
-                    notify("ROS 2 Startup Timeout", msg, ok=False)
-        finally:
-            if node is not None:
-                try:
-                    node.destroy_node()
-                except Exception:
-                    pass
-            try:
-                if rclpy.ok():
-                    rclpy.shutdown()
-            except Exception:
-                pass
+				missing.extend(f"{n} (not active)" for n in lifecycle_nodes if n not in active)
+				if not missing:
+					msg = "Everything has launched and is active"
+					node.get_logger().info(f"{GREEN}{msg}{RESET}")
+					notify("ROS 2 Ready", msg, ok=True)
+					exit_code = 0
+					break
+			else:
+				if rclpy.ok():
+					msg = f"Timed out waiting on: {', '.join(missing)}"
+					node.get_logger().error(f"{RED}{msg}{RESET}")
+					notify("ROS 2 Startup Timeout", msg, ok=False)
+		finally:
+			if node is not None:
+				try:
+					node.destroy_node()
+				except Exception:
+					pass
+			try:
+				if rclpy.ok():
+					rclpy.shutdown()
+			except Exception:
+				pass
 
-        sys.exit(exit_code)
-    except KeyboardInterrupt:
-        sys.exit(130)
-    except BaseException:
-        traceback.print_exc(file=sys.stderr)
-        sys.stderr.flush()
-        sys.exit(1)
-    """
-    return [
-        ExecuteProcess(
-            cmd=["python3", "-u", "-c", textwrap.dedent(NOTIFIER_NODE)],
-            output="screen",
-        )
-    ]
+		sys.exit(exit_code)
+	except KeyboardInterrupt:
+		sys.exit(130)
+	except BaseException:
+		traceback.print_exc(file=sys.stderr)
+		sys.stderr.flush()
+		sys.exit(1)
+	"""
+	return [
+		ExecuteProcess(
+			cmd=["python3", "-u", "-c", textwrap.dedent(NOTIFIER_NODE)],
+			output="screen",
+		)
+	]
