@@ -20,6 +20,8 @@ from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import PoseWithCovarianceStamped
 from rclpy.node import Node
 from std_msgs.msg import String
+from geometry_msgs.msg import PointStamped
+
 
 # ANSI Colors
 RED		= "\033[91m"
@@ -231,6 +233,10 @@ class VisionBridge(Node):
 		super().__init__('vision_bridge')
 		self.declare_parameter('mission_file', 'config/mission.yaml')
 
+		# Options
+		self.declare_parameter('enable_debug', False)
+		self.declare_parameter('enable_points', False)
+
 		# Declaring Network Parameters
 		self.declare_parameter('listen_host', '0.0.0.0')
 		self.declare_parameter('listen_port', 9000)
@@ -249,6 +255,7 @@ class VisionBridge(Node):
 		self.declare_parameter('camera_data_topic', '')
 		self.declare_parameter('camera_debug_topic', '')
 		self.declare_parameter('camera_command_topic', '')
+		self.declare_parameter('camera_point_topic', '')
 		self.declare_parameter('slam_pose_topic', '')
 
 		# Getting Mission Location Directory
@@ -258,6 +265,10 @@ class VisionBridge(Node):
 		with open(mission_file_path, 'r') as f:
 			mission_file = yaml.full_load(f)
 		location_dir = mission_file.get('location_dir')
+
+		# Options
+		self.debug_enabled  = bool(self.get_parameter('enable_debug').value)
+		self.points_enabled = bool(self.get_parameter('enable_points').value)
 		
 		# Getting Network Parameters as properties
 		self.listen_host	= str(self.get_parameter('listen_host').get_parameter_value().string_value)
@@ -279,11 +290,12 @@ class VisionBridge(Node):
 		camera_data_topic	 :str = str(self.get_parameter('camera_data_topic').get_parameter_value().string_value)
 		camera_debug_topic	 :str = str(self.get_parameter('camera_debug_topic').get_parameter_value().string_value)
 		camera_command_topic :str = str(self.get_parameter('camera_command_topic').get_parameter_value().string_value)
+		camera_point_topic 	 :str = str(self.get_parameter('camera_point_topic').get_parameter_value().string_value)
 		slam_pose_topic		 :str = str(self.get_parameter('slam_pose_topic').get_parameter_value().string_value)
 
 		# Other properties
 		self.camera_address: tuple[str, int] | None = ((target_ip, self.command_port) if target_ip else None)
-		self.paused: bool = False
+		self.paused: bool = True
 		self.stop_event = threading.Event()
 		self.payload_lock = threading.Lock()
 		self.pending_payloads: list[tuple[dict[str, Any], str, int]] = []
@@ -305,8 +317,9 @@ class VisionBridge(Node):
 		self.empty_detection_packets = 0
 
 		# ROS Communication
-		self.telemetry_publisher = self.create_publisher(String, camera_data_topic, 10)
+		self.telemetry_publisher 		= self.create_publisher(String, camera_data_topic, 10)
 		self.debug_detections_publisher = self.create_publisher(String, camera_debug_topic, 10)
+		self.detection_point_publisher 	= self.create_publisher(PointStamped, camera_point_topic, 10)
 		self.create_subscription(String, camera_command_topic, self.command_callback, 10)
 		self.create_subscription(PoseWithCovarianceStamped, slam_pose_topic, self.pose_callback, 10,)
 		self.publish_timer = self.create_timer(0.02, self.process_pending_telemetry)
@@ -506,6 +519,16 @@ class VisionBridge(Node):
 				stored.x = (stored.x * (stored._observation_count - 1) + x) / stored._observation_count
 				stored.y = (stored.y * (stored._observation_count - 1) + y) / stored._observation_count
 
+			# Send Points to RViZ
+			if self.points_enabled:
+				msg = PointStamped()
+				msg.header.stamp = self.get_clock().now().to_msg()
+				msg.header.frame_id = stored.frame_id
+				msg.point.x = float(stored.x)
+				msg.point.y = float(stored.y)
+				msg.point.z = 0.0
+				self.detection_point_publisher.publish(msg)
+
 		return stored_count
 
 
@@ -551,21 +574,22 @@ class VisionBridge(Node):
 				self.telemetry_publisher.publish(message)
 
 				# Debug Message published to /camera/debug_detections
-				detections = payload.get('detections', [])
-				if isinstance(detections, list) and detections:
-					entries = []
-					for det in detections:
-						if isinstance(det, dict):
-							det_id = det.get('id', '?')
-							dist = det.get('distance_m', '?')
-							entries.append(f"ID {det_id}: {dist}m")
+				if self.debug_enabled:
+					detections = payload.get('detections', [])
+					if isinstance(detections, list) and detections:
+						entries = []
+						for det in detections:
+							if isinstance(det, dict):
+								det_id = det.get('id', '?')
+								dist = det.get('distance_m', '?')
+								entries.append(f"ID {det_id}: {dist}m")
 
-					if entries:
-						debug_message = String()
-						debug_message.data = f"seq={payload.get('sequence', '?')} | " + ", ".join(entries)
-						self.debug_detections_publisher.publish(debug_message)
+						if entries:
+							debug_message = String()
+							debug_message.data = f"seq={payload.get('sequence', '?')} | " + ", ".join(entries)
+							self.debug_detections_publisher.publish(debug_message)
 
-			self._log_periodic_summary()
+			# self._log_periodic_summary()
 
 
 	def command_callback(self, message: String) -> None:

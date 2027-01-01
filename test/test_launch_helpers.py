@@ -43,7 +43,7 @@ def test_launch_maixcam_ssh_reads_password(
 ) -> None:
     params_file = tmp_path / 'params.yaml'
     params_file.write_text(yaml.safe_dump({
-        'camera': {
+        'vision_bridge': {
             'ros__parameters': {
                 'hostname': 'root',
                 'password': 'camera-pass',
@@ -64,11 +64,17 @@ def test_launch_maixcam_ssh_reads_password(
     )
 
     reader_action = Node(package='example', executable='example')
-    actions = launch_maixcam_ssh(object(), reader_action)
+    actions = launch_maixcam_ssh(object(), reader_action, 'params_file')
 
     command = actions[0].cmd
     assert 'camera-pass' in command
     assert 'root@10.96.240.1' in command
+    assert '-tt' in command
+    assert 'systemctl stop launcher &&' in command[-1]
+    assert 'trap cleanup EXIT' in command[-1]
+    assert "trap 'exit 130' INT" in command[-1]
+    assert 'systemctl start launcher' in command[-1]
+    assert 'python3 /maixapp/apps/ff_magpie_cam/main.py' in command[-1]
     process_exit_handler = actions[1].event_handler
     assert process_exit_handler.matches(
         ProcessExited(

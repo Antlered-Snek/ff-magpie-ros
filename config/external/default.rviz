@@ -16,7 +16,7 @@ Visualization Manager:
   Class: ""
   Displays:
     - Alpha: 0.7
-      Class: rviz_default_plugins/Map
+      Class: rviz_default_plugins/Map # Shows the slam grid
       Color Scheme: map
       Draw Behind: true
       Enabled: true
@@ -30,7 +30,7 @@ Visualization Manager:
       Update Topic: /map_updates
       Value: true
     - Alpha: 0.2
-      Class: rviz_default_plugins/Map
+      Class: rviz_default_plugins/Map # Shows global costmap
       Color Scheme: costmap
       Draw Behind: false
       Enabled: true
@@ -44,7 +44,7 @@ Visualization Manager:
       Update Topic: /local_costmap/costmap_updates
       Value: true
     - Alpha: 0.4
-      Class: rviz_default_plugins/Map
+      Class: rviz_default_plugins/Map # Shows local costmap
       Color Scheme: costmap
       Draw Behind: false
       Enabled: false
@@ -58,7 +58,7 @@ Visualization Manager:
       Update Topic: /global_costmap/costmap_updates
       Value: true
     - Alpha: 1
-      Class: rviz_default_plugins/LaserScan
+      Class: rviz_default_plugins/LaserScan # Shows raw LiDAR scans
       Color: 255; 0; 0
       Color Transformer: FlatColor
       Decay Time: 0
@@ -78,7 +78,7 @@ Visualization Manager:
         Value: /scan
       Use Fixed Frame: true
     - Alpha: 1
-      Class: rviz_default_plugins/Polygon
+      Class: rviz_default_plugins/Polygon # Shows PolygonStop
       Color: 255; 165; 0
       Enabled: true
       Name: PolygonStop
@@ -89,7 +89,7 @@ Visualization Manager:
         Reliability Policy: Reliable
         Value: /polygon_stop
       Value: true
-    - Class: rviz_default_plugins/TF
+    - Class: rviz_default_plugins/TF  # Shows the 3 TFs
       Enabled: true
       Frame Timeout: 15
       Frames:
@@ -100,12 +100,39 @@ Visualization Manager:
       Show Axes: true
       Show Names: false
       Update Interval: 0
-    - Class: rviz_default_plugins/Path
+    - Class: rviz_default_plugins/Path  # Shows where the rover is going
       Name: RouteLine
       Color: 0; 255; 0
       Topic:
         Value: /plan
       Enabled: true
+    - Class: rviz_default_plugins/Pose  # Shows pose
+      Name: Current Pose Axes
+      Enabled: true
+      Shape: Axes
+      Axes Length: 0.25
+      Axes Radius: 0.01
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /pose
+    - Alpha: 0.6
+      Class: rviz_default_plugins/PointStamped  # Detections
+      Color: 255; 50; 50
+      Enabled: true
+      History Length: 1
+      Name: Detection Point
+      Radius: 0.2
+      Topic:
+        Depth: 4  # How many points at a time
+        Durability Policy: Transient Local
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /camera/point
+      Value: true
 
   Enabled: true
   Global Options:

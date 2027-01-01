@@ -185,7 +185,7 @@ def align_reward_grid(
 	return aligned
 
 
-def build_free_mask(slam_grid: np.ndarray, resolution_m: float, rover_radius_m: float, obstacle_threshold: int = 50, treat_unknown_as_blocked: bool = True) -> np.ndarray:
+def build_free_mask(slam_grid: np.ndarray, resolution_m: float, rover_radius_m: float, obstacle_threshold: int = 50, treat_unknown_as_blocked: bool = True, padding_m: float = 0.2) -> np.ndarray:
 	"""
 	Return a 2D boolean grid mask
 	True means the rover can safely occupy the cell
@@ -197,7 +197,6 @@ def build_free_mask(slam_grid: np.ndarray, resolution_m: float, rover_radius_m: 
 	else:							raw_blocked_mask: np.ndarray = (is_occupied)
 
 	# Check if rover has a radius of 0 within the grid resoultion
-	padding_m = 0.1
 	effective_radius_m = rover_radius_m + padding_m
 	inflation_radius_cells = max(0, int(math.ceil(effective_radius_m / resolution_m)))
 	if inflation_radius_cells == 0:	return np.logical_not(raw_blocked_mask)
@@ -620,6 +619,30 @@ def build_ordered_waypoints(
 	return _views_to_waypoints(ordered_views, reward_flat, map_resolution_m, origin_x_m, origin_y_m)
 
 
+def _two_opt_order(order: list[int], costs: np.ndarray) -> list[int]:
+	n = len(order)
+	if n < 4:
+		return order
+	best = list(order)
+	improved = True
+	while improved:
+		improved = False
+		for i in range(1, n - 2):
+			for j in range(i + 1, n):
+				if j - i == 1:
+					continue
+				a, b = best[i - 1], best[i]
+				c, d = best[j - 1], best[j % n]
+				dab, cdd = float(costs[a, b]), float(costs[c, d])
+				dac, bdd = float(costs[a, c]), float(costs[b, d])
+				if not (math.isfinite(dab) and math.isfinite(cdd) and math.isfinite(dac) and math.isfinite(bdd)):
+					continue
+				if (dac + bdd) + 1e-9 < (dab + cdd):
+					best[i:j] = reversed(best[i:j])
+					improved = True
+	return best
+
+
 def build_coverage_waypoints(
 	free_mask: np.ndarray,
 	candidate_views: list[FieldView],
@@ -634,6 +657,8 @@ def build_coverage_waypoints(
 	min_marginal_gain: float = 1e-6,
 	min_waypoint_separation_m: float = 0.8,
 	coverage_target_ratio: float = 1.00,
+	novelty_boost: float = 2.0,
+	novelty_mult: float = 1.05,
 ) -> list[CoverageWaypoint]:
 	"""
 	Build broad coverage waypoints across free_mask inside roi_mask
@@ -663,6 +688,12 @@ def build_coverage_waypoints(
 	used_flags = [False] * len(candidate_views)
 	min_sep_sq = (min_waypoint_separation_m / map_resolution_m) ** 2
 
+	# For increasing covering new area
+	novelty_weight	= np.ones_like(remaining_reward, dtype=np.float64)
+	novelty_boost	= 6.0	# Maximum novelty value
+	novelty_mult	= 1.12	# How much it increases every cycle, caped by novelty_boost
+
+	# Greedy max Coverage
 	for _ in range(max_waypoints):
 		if (np.count_nonzero(covered_mask) / total_eligible) >= coverage_target_ratio:	break	# Tuning
 		best_idx = -1
@@ -674,9 +705,13 @@ def build_coverage_waypoints(
 
 			# Only count cells that are actually in free_mask & roi_mask
 			vis = view.visible_flat_indices
-			gain = float(np.sum(remaining_reward[vis]))
-			if gain <= 0.0:
+			new_cells = remaining_reward[vis] > 0.0
+			if not np.any(new_cells):
 				continue
+
+			new_vis = vis[new_cells]
+			gain = float(np.sum(remaining_reward[new_vis]))
+			novelty = float(np.mean(novelty_weight[new_vis]))
 
 			# Gentle spacing factor so vantage points spread across the free area
 			spacing_factor = 1.0
@@ -686,7 +721,8 @@ def build_coverage_waypoints(
 					if dist_sq < min_sep_sq:
 						spacing_factor *= 0.5
 
-			score = gain * spacing_factor
+			# Calculate Score
+			score = gain * novelty * spacing_factor
 			if score > best_score:
 				best_score = score
 				best_idx = idx
@@ -701,7 +737,11 @@ def build_coverage_waypoints(
 		newly_covered = (remaining_reward[vis] > 0.0)
 		remaining_reward[vis] = 0.0
 		covered_mask[vis[newly_covered]] = True
-		# remaining_reward[chosen_view.visible_flat_indices] *= reduction_multiplier
+		
+		# Slightly prioritize uncovered cells outside the current pick's footprint
+		uncovered_eligible = (~covered_mask) & eligible_flat
+		novelty_weight[uncovered_eligible] = np.minimum(novelty_weight[uncovered_eligible] * novelty_mult, novelty_boost)
+		novelty_weight[vis] = 1.0
 
 	if not selected_views:
 		return []
@@ -746,7 +786,8 @@ def build_coverage_waypoints(
 		ordered_indices.append(best_next)
 		visited[best_next] = True
 
-	ordered_views = [selected_views[i] for i in ordered_indices]
+	ordered_indices = _two_opt_order(ordered_indices, pairwise_costs)
+	ordered_views	= [selected_views[i] for i in ordered_indices]
 	return _views_to_waypoints(
 		ordered_views=ordered_views,
 		reward_flat=reward_flat,
@@ -797,6 +838,7 @@ class MissionPlanner(Node):
 		# Declaring Mission Planning Parameters
 		self.declare_parameter('map_resolution_m', 	0.10)
 		self.declare_parameter('rover_radius_m', 0.20)
+		self.declare_parameter('inflation_padding_m', 0.20)
 		self.declare_parameter('camera_range_min_m', 0.05)
 		self.declare_parameter('camera_range_max_m', 0.40)
 		self.declare_parameter('camera_fov_deg', 60.0)
@@ -813,6 +855,8 @@ class MissionPlanner(Node):
 		self.declare_parameter('detected_object_queue_limit', 100)
 		self.declare_parameter('rotation_speed_on_waypoint_deg', 50)
 		self.declare_parameter('greedy_coverage_ratio', 1.0)
+		self.declare_parameter('novelty_boost', 2.0)
+		self.declare_parameter('novelty_mult', 1.05)
 
 		# Getting Mission Location and ROI from the Mission File
 		location_dir = '~/.ros/ff_magpie'
@@ -869,6 +913,7 @@ class MissionPlanner(Node):
 		# Getting Mission Planning Parameters as properties
 		self.resolution_m					= float(self.get_parameter('map_resolution_m').value)
 		self.rover_radius_m 				= float(self.get_parameter('rover_radius_m').value)
+		self.inflation_padding_m 			= float(self.get_parameter('inflation_padding_m').value)
 		self.range_min_m 					= float(self.get_parameter('camera_range_min_m').value)
 		self.range_max_m 					= float(self.get_parameter('camera_range_max_m').value)
 		self.fov_rad 						= math.radians(float(self.get_parameter('camera_fov_deg').value))
@@ -885,6 +930,8 @@ class MissionPlanner(Node):
 		self.detected_object_queue_limit 	= int(self.get_parameter('detected_object_queue_limit').value)
 		self.rotation_speed_on_waypoint_rad = float(self.get_parameter('rotation_speed_on_waypoint_deg').value) * math.pi / 180.0
 		self.greedy_coverage_ratio			= float(self.get_parameter('greedy_coverage_ratio').value)
+		self.novelty_boost					= float(self.get_parameter('novelty_boost').value)
+		self.novelty_mult					= float(self.get_parameter('novelty_mult').value)
 		self.map_frame_id = str(self.get_parameter('map_frame_id').value)
 
 		if not math.isfinite(self.resolution_m) or self.resolution_m <= 0.0:			raise ValueError('map_resolution_m must be greater than zero')
@@ -1014,8 +1061,7 @@ class MissionPlanner(Node):
 			return
 
 		for detection in payload.get('detections', []):
-			if not isinstance(detection, dict):
-				continue
+			if not isinstance(detection, dict):	continue
 			try:
 				detection_id = int(detection['id'])
 				x = float(detection['x'])
@@ -1120,7 +1166,7 @@ class MissionPlanner(Node):
 		}
 
 		slam_grid = load_slam_grid(slam_map_path)
-		free_mask = build_free_mask(slam_grid, self.resolution_m, self.rover_radius_m, self.obstacle_threshold, self.treat_unknown_as_blocked)
+		free_mask = build_free_mask(slam_grid, self.resolution_m, self.rover_radius_m, self.obstacle_threshold, self.treat_unknown_as_blocked, self.inflation_padding_m)
 		travel_graph, cell_to_node = build_travel_graph(free_mask, self.resolution_m, self.allow_diagonal)
 
 		grid_height, grid_width = slam_grid.shape
@@ -1152,7 +1198,7 @@ class MissionPlanner(Node):
 			self.waypoints = build_ordered_waypoints(candidate_views, density_grid, roi_mask, travel_graph, cell_to_node, self.resolution_m, origin_x_m, origin_y_m, self.max_waypoints, start_cell_rc, self.min_marginal_gain, ratio)
 			mode_label = 'density-guided'
 		else:
-			self.waypoints = build_coverage_waypoints(free_mask, candidate_views, roi_mask, travel_graph, cell_to_node, self.resolution_m, origin_x_m, origin_y_m, self.max_waypoints, start_cell_rc, self.min_marginal_gain, coverage_target_ratio=self.greedy_coverage_ratio)
+			self.waypoints = build_coverage_waypoints(free_mask, candidate_views, roi_mask, travel_graph, cell_to_node, self.resolution_m, origin_x_m, origin_y_m, self.max_waypoints, start_cell_rc, self.min_marginal_gain, 1e-6, self.greedy_coverage_ratio, self.novelty_boost, self.novelty_mult)
 			mode_label = 'coverage'
 
 		self._publish_waypoints()

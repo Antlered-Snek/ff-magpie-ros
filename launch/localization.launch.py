@@ -168,13 +168,13 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 		# output='screen',
 		parameters=[cust_params_file],
 	)
-	# map_saver = Node(
-	# 	package='ff_magpie_ros',
-	# 	executable='map_saver',
-	# 	name='map_saver',
-	# 	output='screen',
-	# 	parameters=[cust_params_file],
-	# )
+	map_saver = Node(
+		package='ff_magpie_ros',
+		executable='map_saver',
+		name='map_saver',
+		output='screen',
+		parameters=[cust_params_file],
+	)
 	share_node['vision_bridge'] = vision_bridge
 
 
@@ -210,7 +210,7 @@ def get_localization_nodes(context, share_node: dict[str, Any]) -> list:
 	share_node['nav2'] = nav2
 
 	return [ 
-		*composable_nodes, ekf_node,
+		*composable_nodes, ekf_node, map_saver,
 		vision_bridge, lidar_parser, serial_bridge, histogram_generator, mission_planner, mqtt_bridge
 	]
 

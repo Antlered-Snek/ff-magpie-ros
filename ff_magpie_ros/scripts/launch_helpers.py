@@ -67,7 +67,17 @@ def launch_maixcam_ssh(context: Any, camera_action: Any, params_file_name: str) 
 
 	remote_script = f'{package_path}/main.py'
 	script_command = (
-		f'systemctl stop launcher; '
+		'cleanup() { '
+		'status=$?; '
+		'trap - EXIT; '
+		'systemctl start launcher || exit $?; '
+		'exit "$status"; '
+		'}; '
+		'trap cleanup EXIT; '
+		"trap 'exit 130' INT; "
+		"trap 'exit 143' TERM; "
+		"trap 'exit 129' HUP; "
+		f'systemctl stop launcher && '
 		f'python3 {shlex.quote(remote_script)} > /dev/null'
 	)
 	remote_command = f'bash -lc {shlex.quote(script_command)}'
@@ -77,6 +87,7 @@ def launch_maixcam_ssh(context: Any, camera_action: Any, params_file_name: str) 
 			ssh_wait_path,
 			host,
 			password,
+			'-tt',
 			'-o',
 			'ConnectTimeout=50',
 			f'{username}@{host}',

@@ -1,5 +1,7 @@
 vision_bridge:
   ros__parameters:
+    enable_debug: false
+    enable_points: true
     mission_file: config/mission.yaml
     hostname: root
     password: sipeed # Default MaixCAM Password for Root. No safety precaution taken because Maix daemon is unsecure anyway
@@ -14,7 +16,8 @@ vision_bridge:
     camera_data_topic: /camera/telemetry
     camera_debug_topic: /camera/debug_detections
     camera_command_topic: /camera/command
-    slam_pose_topic: /slam_toolbox/pose
+    camera_point_topic: /camera/point
+    slam_pose_topic: /pose
 
 lidar_parser:
   ros__parameters:
@@ -110,6 +113,7 @@ mission_planner:
     density_map_dir: <LOCATION>/dataset_histogram
     density_map_name: detection_density
     rover_radius_m: 0.12
+    inflation_padding_m: 0.2
     observation_stride: 5
     map_resolution_m: 0.10
     camera_range_min_m: 0.05
@@ -126,4 +130,7 @@ mission_planner:
     pickup_servo_duration_sec: 1.0
     detected_object_queue_limit: 100
     rotation_speed_on_waypoint_deg: 50
-    greedy_coverage_ratio: 0.60
+    greedy_coverage_ratio: 0.45
+    novelty_boost: 6.0
+    novelty_mult: 1.12
+
